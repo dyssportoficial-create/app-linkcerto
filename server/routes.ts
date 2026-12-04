@@ -25,6 +25,7 @@ interface AuthenticatedRequest extends Request {
   };
   sessionId?: number;
   deviceId?: string;
+  adminUsername?: string;
 }
 
 function getClientIp(req: Request): string {
@@ -43,14 +44,38 @@ function extractBearerToken(req: Request): string | null {
   return token;
 }
 
-function isAdminSetupRequired(): boolean {
+function normalizeAdminIdentifier(raw: string): string {
+  const trimmed = raw.trim().toLowerCase();
+  const digitsOnly = trimmed.replace(/[.\-/\s]/g, '');
+  if (/^\d{8,14}$/.test(digitsOnly)) {
+    return digitsOnly;
+  }
+  return trimmed;
+}
+
+function getConfiguredAdminUsername(): string | null {
+  const envUser = process.env.ADMIN_USERNAME?.trim();
+  if (envUser && envUser.length > 0) {
+    return normalizeAdminIdentifier(envUser);
+  }
+  const row = db.prepare("SELECT value FROM admin_config WHERE key = 'admin_username'").get() as
+    | { value: string }
+    | undefined;
+  return row?.value ? normalizeAdminIdentifier(row.value) : null;
+}
+
+function hasAdminPasswordConfigured(): boolean {
   if (process.env.ADMIN_PASSCODE && process.env.ADMIN_PASSCODE.trim().length > 0) {
-    return false;
+    return true;
   }
   const row = db.prepare("SELECT value FROM admin_config WHERE key = 'admin_password_hash'").get() as
     | { value: string }
     | undefined;
-  return !row;
+  return Boolean(row?.value);
+}
+
+function isAdminSetupRequired(): boolean {
+  return !hasAdminPasswordConfigured() || !getConfiguredAdminUsername();
 }
 
 function requireAdmin(req: AuthenticatedRequest, res: Response, next: NextFunction): void {
@@ -63,16 +88,27 @@ function requireAdmin(req: AuthenticatedRequest, res: Response, next: NextFuncti
   const now = new Date().toISOString();
   const session = db
     .prepare(
-      "SELECT id, expires_at, revoked FROM sessions WHERE token_hash = ? AND subject_type = 'admin'"
+      "SELECT id, device_id, expires_at, revoked FROM sessions WHERE token_hash = ? AND subject_type = 'admin'"
     )
-    .get(tokenHash) as { id: number; expires_at: string; revoked: number } | undefined;
+    .get(tokenHash) as { id: number; device_id: string; expires_at: string; revoked: number } | undefined;
 
-  if (!session || session.revoked === 1 || session.expires_at <= now) {
-    res.status(401).json({ error: 'Sessão administrativa expirada ou revogada.' });
+  const authorizedAdmin = getConfiguredAdminUsername();
+  if (
+    !session ||
+    session.revoked === 1 ||
+    session.expires_at <= now ||
+    !authorizedAdmin ||
+    normalizeAdminIdentifier(session.device_id) !== authorizedAdmin
+  ) {
+    if (session && session.revoked === 0) {
+      db.prepare('UPDATE sessions SET revoked = 1 WHERE id = ?').run(session.id);
+    }
+    res.status(401).json({ error: 'Sessão administrativa expirada ou não autorizada.' });
     return;
   }
   db.prepare('UPDATE sessions SET last_seen_at = ? WHERE id = ?').run(now, session.id);
   req.sessionId = session.id;
+  req.adminUsername = authorizedAdmin;
   next();
 }
 
@@ -155,66 +191,95 @@ export function createApiRouter(): express.Router {
   router.get('/admin/auth/status', (_req, res) => {
     res.json({
       setupRequired: isAdminSetupRequired(),
-      envManaged: Boolean(process.env.ADMIN_PASSCODE && process.env.ADMIN_PASSCODE.trim().length > 0),
+      envManaged: Boolean(
+        (process.env.ADMIN_PASSCODE && process.env.ADMIN_PASSCODE.trim().length > 0) ||
+        (process.env.ADMIN_USERNAME && process.env.ADMIN_USERNAME.trim().length > 0)
+      ),
+      requiresUsername: true,
     });
   });
 
   router.post('/admin/auth/setup', (req, res) => {
     if (!isAdminSetupRequired()) {
-      res.status(409).json({ error: 'Senha administrativa já configurada.' });
+      res.status(409).json({ error: 'Administrador já configurado.' });
       return;
     }
+
+    const rawUsername = typeof req.body?.username === 'string' ? req.body.username : '';
+    const normalizedUsername = normalizeAdminIdentifier(rawUsername);
     const password = typeof req.body?.password === 'string' ? req.body.password : '';
-    if (password.length < 6 || password.length > 128) {
+
+    if (!getConfiguredAdminUsername() && normalizedUsername.length < 3) {
+      res.status(400).json({ error: 'Informe o identificador/CPF autorizado do administrador (mínimo 3 caracteres).' });
+      return;
+    }
+    if (!hasAdminPasswordConfigured() && (password.length < 6 || password.length > 128)) {
       res.status(400).json({ error: 'A senha deve ter entre 6 e 128 caracteres.' });
       return;
     }
 
-    const existing = db
-      .prepare("SELECT value FROM admin_config WHERE key = 'admin_password_hash'")
-      .get();
-    if (existing) {
-      res.status(409).json({ error: 'Senha administrativa já configurada.' });
-      return;
+    const finalUsername = getConfiguredAdminUsername() || normalizedUsername;
+    if (!getConfiguredAdminUsername()) {
+      db.prepare(
+        "INSERT INTO admin_config (key, value) VALUES ('admin_username', ?) ON CONFLICT(key) DO NOTHING"
+      ).run(finalUsername);
     }
 
-    const passwordHash = hashPassword(password);
-    db.prepare("INSERT INTO admin_config (key, value) VALUES ('admin_password_hash', ?)").run(
-      passwordHash
-    );
+    if (!hasAdminPasswordConfigured()) {
+      const passwordHash = hashPassword(password);
+      db.prepare(
+        "INSERT INTO admin_config (key, value) VALUES ('admin_password_hash', ?) ON CONFLICT(key) DO NOTHING"
+      ).run(passwordHash);
+    }
 
     const { rawToken, tokenHash } = createSignedToken();
     const now = new Date();
     const expiresAt = new Date(now.getTime() + 12 * 60 * 60 * 1000).toISOString();
     const ip = getClientIp(req);
     db.prepare(
-      "INSERT INTO sessions (token_hash, subject_type, user_id, device_id, device_name, ip, created_at, expires_at, last_seen_at, revoked) VALUES (?, 'admin', NULL, 'web-admin', 'Painel Administrativo Web', ?, ?, ?, ?, 0)"
-    ).run(tokenHash, ip, now.toISOString(), expiresAt, now.toISOString());
+      "INSERT INTO sessions (token_hash, subject_type, user_id, device_id, device_name, ip, created_at, expires_at, last_seen_at, revoked) VALUES (?, 'admin', NULL, ?, 'Painel Administrativo Web', ?, ?, ?, ?, 0)"
+    ).run(tokenHash, finalUsername, ip, now.toISOString(), expiresAt, now.toISOString());
 
-    logActivity('admin', 'Administrador', 'SETUP_ADMIN', 'Sistema', 'Senha administrativa inicial configurada', ip);
-    res.json({ token: rawToken, expiresAt });
+    logActivity('admin', finalUsername, 'SETUP_ADMIN', 'Sistema', 'Administrador exclusivo configurado', ip);
+    res.json({ token: rawToken, expiresAt, adminUsername: finalUsername });
   });
 
   router.post('/admin/auth/login', (req, res) => {
+    const rawUsername = typeof req.body?.username === 'string' ? req.body.username : '';
     const password = typeof req.body?.password === 'string' ? req.body.password : '';
-    if (!password) {
-      res.status(400).json({ error: 'Informe a senha de administrador.' });
+    if (!rawUsername.trim() || !password) {
+      res.status(400).json({ error: 'Informe o usuário/CPF e a senha do administrador.' });
       return;
     }
     if (isAdminSetupRequired()) {
-      res.status(403).json({ error: 'Configure a senha administrativa inicial antes de entrar.' });
+      res.status(403).json({ error: 'Configure o administrador exclusivo antes de entrar.' });
       return;
     }
 
     const ip = getClientIp(req);
+    const configuredUsername = getConfiguredAdminUsername();
+    const attemptedUsername = normalizeAdminIdentifier(rawUsername);
+
+    if (!configuredUsername || hashToken(attemptedUsername) !== hashToken(configuredUsername)) {
+      logActivity(
+        'admin',
+        attemptedUsername || 'Desconhecido',
+        'ADMIN_LOGIN_NEGADO',
+        'Painel Admin',
+        'Identificador sem permissão administrativa',
+        ip
+      );
+      res.status(403).json({
+        error: 'Acesso restrito. Apenas o administrador autorizado pode acessar este painel.',
+      });
+      return;
+    }
+
     const envPasscode = process.env.ADMIN_PASSCODE?.trim();
     let valid = false;
 
     if (envPasscode) {
-      // Constant-time comparison via hash digest
-      const a = hashToken(password);
-      const b = hashToken(envPasscode);
-      valid = a === b;
+      valid = hashToken(password) === hashToken(envPasscode);
     } else {
       const row = db
         .prepare("SELECT value FROM admin_config WHERE key = 'admin_password_hash'")
@@ -225,8 +290,8 @@ export function createApiRouter(): express.Router {
     }
 
     if (!valid) {
-      logActivity('admin', 'Visitante', 'ADMIN_LOGIN_FALHA', 'Painel Admin', 'Senha incorreta', ip);
-      res.status(401).json({ error: 'Credencial administrativa inválida.' });
+      logActivity('admin', configuredUsername, 'ADMIN_LOGIN_FALHA', 'Painel Admin', 'Senha incorreta', ip);
+      res.status(401).json({ error: 'Credenciais administrativas inválidas.' });
       return;
     }
 
@@ -234,11 +299,11 @@ export function createApiRouter(): express.Router {
     const now = new Date();
     const expiresAt = new Date(now.getTime() + 12 * 60 * 60 * 1000).toISOString();
     db.prepare(
-      "INSERT INTO sessions (token_hash, subject_type, user_id, device_id, device_name, ip, created_at, expires_at, last_seen_at, revoked) VALUES (?, 'admin', NULL, 'web-admin', 'Painel Administrativo Web', ?, ?, ?, ?, 0)"
-    ).run(tokenHash, ip, now.toISOString(), expiresAt, now.toISOString());
+      "INSERT INTO sessions (token_hash, subject_type, user_id, device_id, device_name, ip, created_at, expires_at, last_seen_at, revoked) VALUES (?, 'admin', NULL, ?, 'Painel Administrativo Web', ?, ?, ?, ?, 0)"
+    ).run(tokenHash, configuredUsername, ip, now.toISOString(), expiresAt, now.toISOString());
 
-    logActivity('admin', 'Administrador', 'ADMIN_LOGIN', 'Painel Admin', 'Acesso administrativo autenticado', ip);
-    res.json({ token: rawToken, expiresAt });
+    logActivity('admin', configuredUsername, 'ADMIN_LOGIN', 'Painel Admin', 'Acesso administrativo autenticado', ip);
+    res.json({ token: rawToken, expiresAt, adminUsername: configuredUsername });
   });
 
   router.post('/admin/auth/logout', requireAdmin, (req: AuthenticatedRequest, res) => {
@@ -630,7 +695,7 @@ export function createApiRouter(): express.Router {
   });
 
   // ==================== ADMIN DASHBOARD & LOGS ====================
-  router.get('/admin/dashboard', requireAdmin, (_req, res) => {
+  router.get('/admin/dashboard', requireAdmin, (req: AuthenticatedRequest, res) => {
     syncExpiredUsers();
     const now = new Date().toISOString();
     const totalUsers = (db.prepare('SELECT COUNT(*) as c FROM users').get() as { c: number }).c;
@@ -661,6 +726,7 @@ export function createApiRouter(): express.Router {
       .all();
 
     res.json({
+      adminUsername: req.adminUsername || 'admin',
       totalUsers,
       activeUsers,
       blockedUsers,
@@ -1327,6 +1393,34 @@ export function createApiRouter(): express.Router {
 
     logActivity('admin', 'Administrador', 'EPISODIO_CRIADO', title, `Ep. ${episodeNumber}`, getClientIp(req));
     res.status(201).json({ id: Number(result.lastInsertRowid) });
+  });
+
+  router.put('/admin/episodes/:id', requireAdmin, (req: AuthenticatedRequest, res) => {
+    const id = Number(req.params.id);
+    const existing = db.prepare('SELECT id FROM episodes WHERE id = ?').get(id);
+    if (!existing) {
+      res.status(404).json({ error: 'Episódio não encontrado.' });
+      return;
+    }
+
+    const episodeNumber = Math.max(1, Number(req.body?.episode_number) || 1);
+    const title = typeof req.body?.title === 'string' ? req.body.title.trim() : '';
+    const description = typeof req.body?.description === 'string' ? req.body.description.trim() : '';
+    const durationMinutes = Math.max(1, Number(req.body?.duration_minutes) || 42);
+    const status = req.body?.status === 'inactive' ? 'inactive' : 'active';
+    const streamCheck = validateMediaUrl(req.body?.stream_url, { allowEmpty: false });
+
+    if (!title || !streamCheck.valid) {
+      res.status(400).json({ error: streamCheck.valid ? 'Informe o título do episódio.' : streamCheck.error });
+      return;
+    }
+
+    db.prepare(
+      'UPDATE episodes SET episode_number = ?, title = ?, description = ?, duration_minutes = ?, stream_url = ?, status = ? WHERE id = ?'
+    ).run(episodeNumber, title, description, durationMinutes, streamCheck.sanitized, status, id);
+
+    logActivity('admin', req.adminUsername || 'Administrador', 'EPISODIO_EDITADO', title, `Ep. ${episodeNumber}`, getClientIp(req));
+    res.json({ ok: true });
   });
 
   router.delete('/admin/episodes/:id', requireAdmin, (req, res) => {

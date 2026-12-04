@@ -113,6 +113,7 @@ export interface ActivityLog {
 }
 
 export interface AdminDashboardStats {
+  adminUsername?: string;
   totalUsers: number;
   activeUsers: number;
   blockedUsers: number;

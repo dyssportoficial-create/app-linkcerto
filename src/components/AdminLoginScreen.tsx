@@ -1,4 +1,4 @@
-import { AlertCircle, ArrowLeft, Lock, ShieldCheck } from 'lucide-react';
+import { AlertCircle, ArrowLeft, Lock, ShieldCheck, User } from 'lucide-react';
 import React, { useEffect, useState } from 'react';
 import { BrandMark } from './BrandMark';
 
@@ -12,6 +12,7 @@ export const AdminLoginScreen: React.FC<AdminLoginScreenProps> = ({
   onBackToApp,
 }) => {
   const [setupRequired, setSetupRequired] = useState<boolean | null>(null);
+  const [username, setUsername] = useState('');
   const [password, setPassword] = useState('');
   const [confirmPassword, setConfirmPassword] = useState('');
   const [loading, setLoading] = useState(false);
@@ -28,6 +29,11 @@ export const AdminLoginScreen: React.FC<AdminLoginScreenProps> = ({
     e.preventDefault();
     setErrorMsg(null);
 
+    if (!username.trim()) {
+      setErrorMsg('Informe o usuário / CPF autorizado do administrador.');
+      return;
+    }
+
     if (setupRequired && password !== confirmPassword) {
       setErrorMsg('As senhas digitadas não coincidem.');
       return;
@@ -39,7 +45,7 @@ export const AdminLoginScreen: React.FC<AdminLoginScreenProps> = ({
       const res = await fetch(endpoint, {
         method: 'POST',
         headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({ password }),
+        body: JSON.stringify({ username: username.trim(), password }),
       });
       const data = await res.json();
       if (!res.ok) {
@@ -80,8 +86,8 @@ export const AdminLoginScreen: React.FC<AdminLoginScreenProps> = ({
               </h1>
               <p className="text-xs text-slate-400">
                 {setupRequired
-                  ? 'Defina a senha mestre inicial de gerenciamento.'
-                  : 'Acesso exclusivo para gerenciamento da plataforma.'}
+                  ? 'Defina o identificador exclusivo e a senha mestre de gerenciamento.'
+                  : 'Acesso restrito exclusivamente ao administrador autorizado.'}
               </p>
             </div>
           </div>
@@ -98,6 +104,25 @@ export const AdminLoginScreen: React.FC<AdminLoginScreenProps> = ({
           ) : (
             <form onSubmit={handleSubmit} className="flex flex-col gap-4 mt-4">
               <div>
+                <label className="block text-xs font-medium text-slate-300 mb-1.5" htmlFor="admin-user">
+                  Usuário / CPF do Administrador
+                </label>
+                <div className="relative">
+                  <User className="absolute left-3.5 top-1/2 -translate-y-1/2 h-4 w-4 text-slate-400" />
+                  <input
+                    id="admin-user"
+                    type="text"
+                    required
+                    autoComplete="username"
+                    value={username}
+                    onChange={(e) => setUsername(e.target.value)}
+                    placeholder="Identificador autorizado"
+                    className="w-full rounded-lg bg-[#060D1A] border border-[#1E3B68] py-3 pl-10 pr-4 text-sm text-white placeholder-slate-500 focus:border-[#F97316] focus:outline-none font-mono-tabular"
+                  />
+                </div>
+              </div>
+
+              <div>
                 <label className="block text-xs font-medium text-slate-300 mb-1.5" htmlFor="admin-pass">
                   {setupRequired ? 'Nova senha administrativa (mín. 6 caracteres)' : 'Senha administrativa'}
                 </label>
@@ -108,6 +133,7 @@ export const AdminLoginScreen: React.FC<AdminLoginScreenProps> = ({
                     type="password"
                     required
                     minLength={setupRequired ? 6 : 1}
+                    autoComplete={setupRequired ? 'new-password' : 'current-password'}
                     value={password}
                     onChange={(e) => setPassword(e.target.value)}
                     placeholder="••••••••"
@@ -128,6 +154,7 @@ export const AdminLoginScreen: React.FC<AdminLoginScreenProps> = ({
                       type="password"
                       required
                       minLength={6}
+                      autoComplete="new-password"
                       value={confirmPassword}
                       onChange={(e) => setConfirmPassword(e.target.value)}
                       placeholder="••••••••"

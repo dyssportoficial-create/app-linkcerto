@@ -26,6 +26,7 @@ import type {
   ActivityLog,
   AdminDashboardStats,
   Channel,
+  Episode,
   Movie,
   Series,
   SubscriberUser,
@@ -125,12 +126,14 @@ export const AdminPanel: React.FC<AdminPanelProps> = ({
     status: 'active' as 'active' | 'inactive',
   });
   const [episodeTarget, setEpisodeTarget] = useState<{ seriesId: number; seasonId: number } | null>(null);
+  const [editingEpisode, setEditingEpisode] = useState<Episode | null>(null);
   const [episodeForm, setEpisodeForm] = useState({
     episode_number: 1,
     title: '',
     description: '',
     duration_minutes: 45,
     stream_url: '',
+    status: 'active' as 'active' | 'inactive',
   });
 
   const [downloadingAndroid, setDownloadingAndroid] = useState(false);
@@ -360,20 +363,25 @@ export const AdminPanel: React.FC<AdminPanelProps> = ({
     }
   };
 
-  const handleAddEpisode = async (e: React.FormEvent) => {
+  const handleSaveEpisode = async (e: React.FormEvent) => {
     e.preventDefault();
-    if (!episodeTarget) return;
-    const res = await apiFetch(`/api/admin/seasons/${episodeTarget.seasonId}/episodes`, {
-      method: 'POST',
+    if (!episodeTarget && !editingEpisode) return;
+    const url = editingEpisode
+      ? `/api/admin/episodes/${editingEpisode.id}`
+      : `/api/admin/seasons/${episodeTarget!.seasonId}/episodes`;
+    const method = editingEpisode ? 'PUT' : 'POST';
+    const res = await apiFetch(url, {
+      method,
       body: JSON.stringify(episodeForm),
     });
     const data = await res.json();
     if (!res.ok) {
-      showToast('err', data.error || 'Erro ao adicionar episódio.');
+      showToast('err', data.error || 'Erro ao salvar episódio.');
       return;
     }
     setEpisodeTarget(null);
-    showToast('ok', 'Episódio adicionado.');
+    setEditingEpisode(null);
+    showToast('ok', editingEpisode ? 'Episódio atualizado.' : 'Episódio adicionado.');
     loadSeries();
   };
 
@@ -480,6 +488,11 @@ export const AdminPanel: React.FC<AdminPanelProps> = ({
             <span className="font-semibold text-white">
               {sidebarItems.find((s) => s.id === tab)?.label}
             </span>
+            {stats?.adminUsername && (
+              <span className="hidden sm:inline-flex items-center rounded-md bg-[#112546] border border-[#22457A] px-2.5 py-0.5 text-[11px] font-mono-tabular text-[#F97316]">
+                ID: {stats.adminUsername}
+              </span>
+            )}
           </div>
 
           <div className="flex items-center gap-2">
@@ -1110,6 +1123,7 @@ export const AdminPanel: React.FC<AdminPanelProps> = ({
                           <button
                             type="button"
                             onClick={() => {
+                              setEditingEpisode(null);
                               setEpisodeTarget({ seriesId: ser.id, seasonId: season.id });
                               setEpisodeForm({
                                 episode_number: (season.episodes?.length || 0) + 1,
@@ -1117,6 +1131,7 @@ export const AdminPanel: React.FC<AdminPanelProps> = ({
                                 description: '',
                                 duration_minutes: 45,
                                 stream_url: '',
+                                status: 'active',
                               });
                             }}
                             className="rounded-md bg-[#F97316] px-2.5 py-1 text-[11px] font-semibold text-white hover:bg-[#EA580C]"
@@ -1140,16 +1155,36 @@ export const AdminPanel: React.FC<AdminPanelProps> = ({
                                     ({ep.duration_minutes} min)
                                   </span>
                                 </div>
-                                <button
-                                  type="button"
-                                  onClick={async () => {
-                                    await apiFetch(`/api/admin/episodes/${ep.id}`, { method: 'DELETE' });
-                                    loadSeries();
-                                  }}
-                                  className="text-red-400 hover:text-red-300 shrink-0"
-                                >
-                                  Excluir
-                                </button>
+                                <div className="flex items-center gap-3 shrink-0">
+                                  <button
+                                    type="button"
+                                    onClick={() => {
+                                      setEpisodeTarget(null);
+                                      setEditingEpisode(ep);
+                                      setEpisodeForm({
+                                        episode_number: ep.episode_number,
+                                        title: ep.title,
+                                        description: ep.description,
+                                        duration_minutes: ep.duration_minutes,
+                                        stream_url: ep.stream_url,
+                                        status: ep.status,
+                                      });
+                                    }}
+                                    className="text-slate-300 hover:text-[#F97316]"
+                                  >
+                                    Editar
+                                  </button>
+                                  <button
+                                    type="button"
+                                    onClick={async () => {
+                                      await apiFetch(`/api/admin/episodes/${ep.id}`, { method: 'DELETE' });
+                                      loadSeries();
+                                    }}
+                                    className="text-red-400 hover:text-red-300"
+                                  >
+                                    Excluir
+                                  </button>
+                                </div>
                               </div>
                             ))}
                           </div>
@@ -1728,6 +1763,27 @@ export const AdminPanel: React.FC<AdminPanelProps> = ({
                   className="w-full rounded-lg bg-[#060D1A] border border-[#1E3B68] px-3 py-2 text-white"
                 />
               </div>
+              <div className="flex items-center justify-between pt-1">
+                <label className="flex items-center gap-2 text-slate-200">
+                  <input
+                    type="checkbox"
+                    checked={seriesForm.featured}
+                    onChange={(e) => setSeriesForm({ ...seriesForm, featured: e.target.checked })}
+                    className="accent-[#F97316]"
+                  />
+                  <span>Destaque na página inicial</span>
+                </label>
+                <select
+                  value={seriesForm.status}
+                  onChange={(e) =>
+                    setSeriesForm({ ...seriesForm, status: e.target.value as 'active' | 'inactive' })
+                  }
+                  className="rounded-lg bg-[#060D1A] border border-[#1E3B68] px-3 py-2 text-white"
+                >
+                  <option value="active">Ativo</option>
+                  <option value="inactive">Inativo</option>
+                </select>
+              </div>
               <div className="mt-2 flex justify-end gap-2">
                 <button
                   type="button"
@@ -1749,16 +1805,25 @@ export const AdminPanel: React.FC<AdminPanelProps> = ({
       )}
 
       {/* ==================== MODAL: EPISÓDIO ==================== */}
-      {episodeTarget && (
+      {(episodeTarget || editingEpisode) && (
         <div className="fixed inset-0 z-50 flex items-center justify-center bg-black/75 p-4 backdrop-blur-sm">
           <div className="w-full max-w-md rounded-2xl bg-[#0A162B] border border-[#1E3B68] p-6 shadow-2xl">
             <div className="flex items-center justify-between mb-4">
-              <h3 className="font-display text-lg font-bold text-white">Adicionar Episódio</h3>
-              <button type="button" onClick={() => setEpisodeTarget(null)} className="text-slate-400 hover:text-white">
+              <h3 className="font-display text-lg font-bold text-white">
+                {editingEpisode ? 'Editar Episódio' : 'Adicionar Episódio'}
+              </h3>
+              <button
+                type="button"
+                onClick={() => {
+                  setEpisodeTarget(null);
+                  setEditingEpisode(null);
+                }}
+                className="text-slate-400 hover:text-white"
+              >
                 <X className="h-5 w-5" />
               </button>
             </div>
-            <form onSubmit={handleAddEpisode} className="flex flex-col gap-3.5 text-xs">
+            <form onSubmit={handleSaveEpisode} className="flex flex-col gap-3.5 text-xs">
               <div className="grid grid-cols-2 gap-3">
                 <div>
                   <label className="block text-slate-300 mb-1">Número do episódio</label>
@@ -1812,10 +1877,28 @@ export const AdminPanel: React.FC<AdminPanelProps> = ({
                   className="w-full rounded-lg bg-[#060D1A] border border-[#1E3B68] px-3 py-2 text-white"
                 />
               </div>
+              {editingEpisode && (
+                <div>
+                  <label className="block text-slate-300 mb-1">Status</label>
+                  <select
+                    value={episodeForm.status}
+                    onChange={(e) =>
+                      setEpisodeForm({ ...episodeForm, status: e.target.value as 'active' | 'inactive' })
+                    }
+                    className="w-full rounded-lg bg-[#060D1A] border border-[#1E3B68] px-3 py-2 text-white"
+                  >
+                    <option value="active">Ativo</option>
+                    <option value="inactive">Inativo</option>
+                  </select>
+                </div>
+              )}
               <div className="mt-2 flex justify-end gap-2">
                 <button
                   type="button"
-                  onClick={() => setEpisodeTarget(null)}
+                  onClick={() => {
+                    setEpisodeTarget(null);
+                    setEditingEpisode(null);
+                  }}
                   className="rounded-lg bg-[#13294B] px-4 py-2.5 text-slate-200"
                 >
                   Cancelar
@@ -1824,7 +1907,7 @@ export const AdminPanel: React.FC<AdminPanelProps> = ({
                   type="submit"
                   className="rounded-lg bg-[#F97316] px-5 py-2.5 font-semibold text-white hover:bg-[#EA580C]"
                 >
-                  Adicionar Episódio
+                  {editingEpisode ? 'Salvar Episódio' : 'Adicionar Episódio'}
                 </button>
               </div>
             </form>

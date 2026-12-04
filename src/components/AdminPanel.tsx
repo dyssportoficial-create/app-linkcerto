@@ -7,7 +7,9 @@ import {
   Edit3,
   FileText,
   Film,
+  KeyRound,
   LayoutDashboard,
+  Link2Off,
   LogOut,
   Plus,
   Radio,
@@ -22,6 +24,29 @@ import {
   X,
 } from 'lucide-react';
 import React, { useCallback, useEffect, useState } from 'react';
+import {
+  adminAddSeason,
+  adminClearAllChannels,
+  adminDeleteChannel,
+  adminDeleteEpisode,
+  adminDeleteMovie,
+  adminDeleteSeries,
+  adminDeleteUser,
+  adminSaveChannel,
+  adminSaveEpisode,
+  adminSaveMovie,
+  adminSaveSeries,
+  adminSaveUser,
+  adminUserQuickAction,
+  fetchAdminChannels,
+  fetchAdminDashboard,
+  fetchAdminLogs,
+  fetchAdminMovies,
+  fetchAdminSeries,
+  fetchAdminUsers,
+  seedInitialCatalogOnce,
+  setupAdminSecurityConfig,
+} from '../lib/firestoreRepo';
 import type {
   ActivityLog,
   AdminDashboardStats,
@@ -32,11 +57,12 @@ import type {
   SubscriberUser,
 } from '../types';
 import { BrandMark } from './BrandMark';
+import { useFirebase } from './FirebaseProvider';
 
 type AdminTab = 'dashboard' | 'users' | 'channels' | 'movies' | 'series' | 'logs' | 'android';
 
 interface AdminPanelProps {
-  token: string;
+  adminUsername: string;
   onLogout: () => void;
   onGoToTvApp: () => void;
 }
@@ -49,10 +75,11 @@ const STATUS_LABELS: Record<string, { label: string; colorClass: string }> = {
 };
 
 export const AdminPanel: React.FC<AdminPanelProps> = ({
-  token,
+  adminUsername,
   onLogout,
   onGoToTvApp,
 }) => {
+  const { getIdToken } = useFirebase();
   const [tab, setTab] = useState<AdminTab>('dashboard');
   const [stats, setStats] = useState<AdminDashboardStats | null>(null);
   const [users, setUsers] = useState<SubscriberUser[]>([]);
@@ -85,13 +112,13 @@ export const AdminPanel: React.FC<AdminPanelProps> = ({
     name: '',
     logo_url: '',
     stream_url: '',
-    category: 'Cinema & Séries',
+    category: 'Geral',
     description: '',
     status: 'active' as 'active' | 'inactive',
     sort_order: 1,
   });
-  const [testingChannelId, setTestingChannelId] = useState<number | null>(null);
-  const [channelTestResults, setChannelTestResults] = useState<Record<number, string>>({});
+  const [testingChannelId, setTestingChannelId] = useState<string | null>(null);
+  const [channelTestResults, setChannelTestResults] = useState<Record<string, string>>({});
 
   // Movie Modal
   const [movieModalOpen, setMovieModalOpen] = useState(false);
@@ -125,7 +152,7 @@ export const AdminPanel: React.FC<AdminPanelProps> = ({
     featured: false,
     status: 'active' as 'active' | 'inactive',
   });
-  const [episodeTarget, setEpisodeTarget] = useState<{ seriesId: number; seasonId: number } | null>(null);
+  const [episodeTarget, setEpisodeTarget] = useState<{ seriesId: string; seasonId: string } | null>(null);
   const [editingEpisode, setEditingEpisode] = useState<Episode | null>(null);
   const [episodeForm, setEpisodeForm] = useState({
     episode_number: 1,
@@ -137,6 +164,13 @@ export const AdminPanel: React.FC<AdminPanelProps> = ({
   });
 
   const [downloadingAndroid, setDownloadingAndroid] = useState(false);
+  const [securityModalOpen, setSecurityModalOpen] = useState(false);
+  const [securityForm, setSecurityForm] = useState({
+    username: adminUsername,
+    password: '',
+    confirmPassword: '',
+  });
+  const [savingSecurity, setSavingSecurity] = useState(false);
 
   const showToast = (type: 'ok' | 'err', text: string) => {
     setToast({ type, text });
@@ -145,70 +179,77 @@ export const AdminPanel: React.FC<AdminPanelProps> = ({
 
   const apiFetch = useCallback(
     async (url: string, init?: RequestInit) => {
+      const idToken = await getIdToken();
+      if (!idToken) {
+        onLogout();
+        throw new Error('Autenticação Firebase expirada.');
+      }
       const res = await fetch(url, {
         ...init,
         headers: {
           'Content-Type': 'application/json',
-          Authorization: `Bearer ${token}`,
+          Authorization: `Bearer ${idToken}`,
           ...(init?.headers || {}),
         },
       });
-      if (res.status === 401) {
+      if (res.status === 401 || res.status === 403) {
         onLogout();
         throw new Error('Sessão administrativa expirada.');
       }
       return res;
     },
-    [onLogout, token]
+    [getIdToken, onLogout]
   );
 
   const loadDashboard = useCallback(async () => {
-    const res = await apiFetch('/api/admin/dashboard');
-    if (res.ok) setStats(await res.json());
-  }, [apiFetch]);
+    try {
+      const data = await fetchAdminDashboard(adminUsername);
+      setStats(data);
+    } catch (err) {
+      showToast('err', err instanceof Error ? err.message : 'Erro ao carregar dashboard.');
+    }
+  }, [adminUsername]);
 
   const loadUsers = useCallback(async () => {
-    const q = new URLSearchParams();
-    if (userSearch.trim()) q.set('search', userSearch.trim());
-    if (userStatusFilter !== 'all') q.set('status', userStatusFilter);
-    const res = await apiFetch(`/api/admin/users?${q.toString()}`);
-    if (res.ok) {
-      const data = await res.json();
-      setUsers(data.users || []);
+    try {
+      const list = await fetchAdminUsers(userSearch, userStatusFilter);
+      setUsers(list);
+    } catch (err) {
+      showToast('err', err instanceof Error ? err.message : 'Erro ao carregar assinantes.');
     }
-  }, [apiFetch, userSearch, userStatusFilter]);
+  }, [userSearch, userStatusFilter]);
 
   const loadChannels = useCallback(async () => {
-    const res = await apiFetch('/api/admin/channels');
-    if (res.ok) {
-      const data = await res.json();
-      setChannels(data.channels || []);
+    try {
+      setChannels(await fetchAdminChannels());
+    } catch (err) {
+      showToast('err', err instanceof Error ? err.message : 'Erro ao carregar canais.');
     }
-  }, [apiFetch]);
+  }, []);
 
   const loadMovies = useCallback(async () => {
-    const res = await apiFetch('/api/admin/movies');
-    if (res.ok) {
-      const data = await res.json();
-      setMovies(data.movies || []);
+    try {
+      setMovies(await fetchAdminMovies());
+    } catch (err) {
+      showToast('err', err instanceof Error ? err.message : 'Erro ao carregar filmes.');
     }
-  }, [apiFetch]);
+  }, []);
 
   const loadSeries = useCallback(async () => {
-    const res = await apiFetch('/api/admin/series');
-    if (res.ok) {
-      const data = await res.json();
-      setSeriesList(data.series || []);
+    try {
+      setSeriesList(await fetchAdminSeries());
+    } catch (err) {
+      showToast('err', err instanceof Error ? err.message : 'Erro ao carregar séries.');
     }
-  }, [apiFetch]);
+  }, []);
 
   const loadLogs = useCallback(async () => {
-    const res = await apiFetch('/api/admin/logs');
-    if (res.ok) {
-      const data = await res.json();
-      setLogs(data.logs || []);
+    try {
+      setLogs(await fetchAdminLogs());
+    } catch (err) {
+      showToast('err', err instanceof Error ? err.message : 'Erro ao carregar logs.');
     }
-  }, [apiFetch]);
+  }, []);
 
   useEffect(() => {
     if (tab === 'dashboard') loadDashboard();
@@ -222,63 +263,59 @@ export const AdminPanel: React.FC<AdminPanelProps> = ({
   // User Actions
   const handleSaveUser = async (e: React.FormEvent) => {
     e.preventDefault();
-    const url = editingUser ? `/api/admin/users/${editingUser.id}` : '/api/admin/users';
-    const method = editingUser ? 'PUT' : 'POST';
-    const payload = {
-      ...userForm,
-      expires_at: new Date(`${userForm.expires_at}T23:59:59.000Z`).toISOString(),
-    };
-    const res = await apiFetch(url, { method, body: JSON.stringify(payload) });
-    const data = await res.json();
-    if (!res.ok) {
-      showToast('err', data.error || 'Erro ao salvar usuário.');
-      return;
+    try {
+      await adminSaveUser(editingUser, userForm, adminUsername);
+      setUserModalOpen(false);
+      showToast('ok', editingUser ? 'Usuário atualizado no Firestore.' : 'Usuário criado e liberado.');
+      loadUsers();
+      loadDashboard();
+    } catch (err) {
+      showToast('err', err instanceof Error ? err.message : 'Erro ao salvar usuário.');
     }
-    setUserModalOpen(false);
-    showToast('ok', editingUser ? 'Usuário atualizado.' : 'Usuário criado e liberado.');
-    loadUsers();
-    loadDashboard();
   };
 
   const handleUserQuickAction = async (
-    id: number,
-    action: 'block' | 'unblock' | 'activate' | 'deactivate' | 'renew' | 'revoke_sessions',
+    user: SubscriberUser,
+    action: 'block' | 'unblock' | 'activate' | 'deactivate' | 'renew' | 'revoke_sessions' | 'reset_claim',
     days = 30
   ) => {
-    const res = await apiFetch(`/api/admin/users/${id}/action`, {
-      method: 'POST',
-      body: JSON.stringify({ action, days }),
-    });
-    if (res.ok) {
-      showToast('ok', 'Ação de acesso aplicada.');
+    try {
+      await adminUserQuickAction(user, action, adminUsername, days);
+      showToast(
+        'ok',
+        action === 'reset_claim'
+          ? 'Vínculo Google liberado para novo dispositivo.'
+          : 'Ação de acesso aplicada.'
+      );
       loadUsers();
       loadDashboard();
+    } catch (err) {
+      showToast('err', err instanceof Error ? err.message : 'Erro ao aplicar ação.');
     }
   };
 
-  const handleDeleteUser = async (id: number) => {
-    const res = await apiFetch(`/api/admin/users/${id}`, { method: 'DELETE' });
-    if (res.ok) {
+  const handleDeleteUser = async (user: SubscriberUser) => {
+    try {
+      await adminDeleteUser(user, adminUsername);
       showToast('ok', 'Usuário excluído.');
       loadUsers();
       loadDashboard();
+    } catch (err) {
+      showToast('err', err instanceof Error ? err.message : 'Erro ao excluir usuário.');
     }
   };
 
   // Channel Actions
   const handleSaveChannel = async (e: React.FormEvent) => {
     e.preventDefault();
-    const url = editingChannel ? `/api/admin/channels/${editingChannel.id}` : '/api/admin/channels';
-    const method = editingChannel ? 'PUT' : 'POST';
-    const res = await apiFetch(url, { method, body: JSON.stringify(channelForm) });
-    const data = await res.json();
-    if (!res.ok) {
-      showToast('err', data.error || 'Erro ao salvar canal.');
-      return;
+    try {
+      await adminSaveChannel(editingChannel, channelForm, adminUsername);
+      setChannelModalOpen(false);
+      showToast('ok', editingChannel ? 'Canal atualizado.' : 'Canal cadastrado.');
+      loadChannels();
+    } catch (err) {
+      showToast('err', err instanceof Error ? err.message : 'Erro ao salvar canal.');
     }
-    setChannelModalOpen(false);
-    showToast('ok', editingChannel ? 'Canal atualizado.' : 'Canal cadastrado.');
-    loadChannels();
   };
 
   const handleTestChannel = async (ch: Channel) => {
@@ -304,85 +341,76 @@ export const AdminPanel: React.FC<AdminPanelProps> = ({
     }
   };
 
-  const handleDeleteChannel = async (id: number) => {
-    const res = await apiFetch(`/api/admin/channels/${id}`, { method: 'DELETE' });
-    if (res.ok) {
+  const handleDeleteChannel = async (ch: Channel) => {
+    try {
+      await adminDeleteChannel(ch, adminUsername);
       showToast('ok', 'Canal removido.');
       loadChannels();
+    } catch (err) {
+      showToast('err', err instanceof Error ? err.message : 'Erro ao remover canal.');
     }
   };
 
   // Movie Actions
   const handleSaveMovie = async (e: React.FormEvent) => {
     e.preventDefault();
-    const url = editingMovie ? `/api/admin/movies/${editingMovie.id}` : '/api/admin/movies';
-    const method = editingMovie ? 'PUT' : 'POST';
-    const res = await apiFetch(url, { method, body: JSON.stringify(movieForm) });
-    const data = await res.json();
-    if (!res.ok) {
-      showToast('err', data.error || 'Erro ao salvar filme.');
-      return;
+    try {
+      await adminSaveMovie(editingMovie, movieForm, adminUsername);
+      setMovieModalOpen(false);
+      showToast('ok', editingMovie ? 'Filme atualizado.' : 'Filme cadastrado.');
+      loadMovies();
+    } catch (err) {
+      showToast('err', err instanceof Error ? err.message : 'Erro ao salvar filme.');
     }
-    setMovieModalOpen(false);
-    showToast('ok', editingMovie ? 'Filme atualizado.' : 'Filme cadastrado.');
-    loadMovies();
   };
 
-  const handleDeleteMovie = async (id: number) => {
-    const res = await apiFetch(`/api/admin/movies/${id}`, { method: 'DELETE' });
-    if (res.ok) {
+  const handleDeleteMovie = async (movie: Movie) => {
+    try {
+      await adminDeleteMovie(movie, adminUsername);
       showToast('ok', 'Filme excluído.');
       loadMovies();
+    } catch (err) {
+      showToast('err', err instanceof Error ? err.message : 'Erro ao excluir filme.');
     }
   };
 
   // Series Actions
   const handleSaveSeries = async (e: React.FormEvent) => {
     e.preventDefault();
-    const url = editingSeries ? `/api/admin/series/${editingSeries.id}` : '/api/admin/series';
-    const method = editingSeries ? 'PUT' : 'POST';
-    const res = await apiFetch(url, { method, body: JSON.stringify(seriesForm) });
-    const data = await res.json();
-    if (!res.ok) {
-      showToast('err', data.error || 'Erro ao salvar série.');
-      return;
+    try {
+      await adminSaveSeries(editingSeries, seriesForm, adminUsername);
+      setSeriesModalOpen(false);
+      showToast('ok', editingSeries ? 'Série atualizada.' : 'Série criada com Temporada 1.');
+      loadSeries();
+    } catch (err) {
+      showToast('err', err instanceof Error ? err.message : 'Erro ao salvar série.');
     }
-    setSeriesModalOpen(false);
-    showToast('ok', editingSeries ? 'Série atualizada.' : 'Série criada com Temporada 1.');
-    loadSeries();
   };
 
-  const handleAddSeason = async (seriesId: number) => {
-    const res = await apiFetch(`/api/admin/series/${seriesId}/seasons`, {
-      method: 'POST',
-      body: JSON.stringify({}),
-    });
-    if (res.ok) {
+  const handleAddSeason = async (seriesItem: Series) => {
+    try {
+      await adminAddSeason(seriesItem.id, (seriesItem.seasons || []).length);
       showToast('ok', 'Nova temporada adicionada.');
       loadSeries();
+    } catch (err) {
+      showToast('err', err instanceof Error ? err.message : 'Erro ao adicionar temporada.');
     }
   };
 
   const handleSaveEpisode = async (e: React.FormEvent) => {
     e.preventDefault();
     if (!episodeTarget && !editingEpisode) return;
-    const url = editingEpisode
-      ? `/api/admin/episodes/${editingEpisode.id}`
-      : `/api/admin/seasons/${episodeTarget!.seasonId}/episodes`;
-    const method = editingEpisode ? 'PUT' : 'POST';
-    const res = await apiFetch(url, {
-      method,
-      body: JSON.stringify(episodeForm),
-    });
-    const data = await res.json();
-    if (!res.ok) {
-      showToast('err', data.error || 'Erro ao salvar episódio.');
-      return;
+    const seriesId = editingEpisode ? editingEpisode.series_id : episodeTarget!.seriesId;
+    const seasonId = editingEpisode ? editingEpisode.season_id : episodeTarget!.seasonId;
+    try {
+      await adminSaveEpisode(seriesId, seasonId, editingEpisode, episodeForm, adminUsername);
+      setEpisodeTarget(null);
+      setEditingEpisode(null);
+      showToast('ok', editingEpisode ? 'Episódio atualizado.' : 'Episódio adicionado.');
+      loadSeries();
+    } catch (err) {
+      showToast('err', err instanceof Error ? err.message : 'Erro ao salvar episódio.');
     }
-    setEpisodeTarget(null);
-    setEditingEpisode(null);
-    showToast('ok', editingEpisode ? 'Episódio atualizado.' : 'Episódio adicionado.');
-    loadSeries();
   };
 
   const handleDownloadAndroidZip = async () => {
@@ -459,6 +487,17 @@ export const AdminPanel: React.FC<AdminPanelProps> = ({
           })}
         </nav>
         <div className="p-4 border-t border-[#122544] flex flex-col gap-2">
+          <button
+            type="button"
+            onClick={() => {
+              setSecurityForm({ username: adminUsername, password: '', confirmPassword: '' });
+              setSecurityModalOpen(true);
+            }}
+            className="flex w-full items-center justify-center gap-2 rounded-lg bg-[#0D1E3A] border border-[#1E3B68] px-3 py-2 text-xs font-medium text-slate-200 hover:border-[#F97316]"
+          >
+            <KeyRound className="h-3.5 w-3.5 text-[#F97316]" />
+            <span>Alterar Senha Admin</span>
+          </button>
           <button
             type="button"
             onClick={onGoToTvApp}
@@ -545,6 +584,28 @@ export const AdminPanel: React.FC<AdminPanelProps> = ({
           {/* ==================== DASHBOARD ==================== */}
           {tab === 'dashboard' && stats && (
             <div className="flex flex-col gap-8">
+              {stats.totalMovies === 0 && stats.totalSeries === 0 && (
+                <div className="rounded-xl bg-[#0D1E3A] border border-[#22457A] p-5 flex flex-wrap items-center justify-between gap-4">
+                  <div>
+                    <h2 className="font-display text-sm font-bold text-white">Catálogo Firestore vazio</h2>
+                    <p className="text-xs text-slate-300 mt-0.5">
+                      Popule automaticamente os filmes e séries iniciais no banco Firestore.
+                    </p>
+                  </div>
+                  <button
+                    type="button"
+                    onClick={async () => {
+                      await seedInitialCatalogOnce();
+                      await loadDashboard();
+                      showToast('ok', 'Catálogo demo inicial gravado no Firestore.');
+                    }}
+                    className="rounded-lg bg-[#F97316] px-4 py-2 text-xs font-semibold text-white hover:bg-[#EA580C]"
+                  >
+                    Popular Catálogo Demo
+                  </button>
+                </div>
+              )}
+
               <div className="grid grid-cols-2 lg:grid-cols-4 gap-4">
                 {[
                   { label: 'Total de Usuários', value: stats.totalUsers },
@@ -568,87 +629,59 @@ export const AdminPanel: React.FC<AdminPanelProps> = ({
                 ))}
               </div>
 
-              <div className="grid grid-cols-1 lg:grid-cols-12 gap-6">
-                {/* Recent Users */}
-                <div className="lg:col-span-7 rounded-xl bg-[#0A162B] border border-[#172C4D] overflow-hidden">
-                  <div className="px-5 py-4 border-b border-[#172C4D] flex items-center justify-between">
-                    <h2 className="font-display text-base font-bold text-white">
-                      Últimos usuários cadastrados
-                    </h2>
-                    <button
-                      type="button"
-                      onClick={() => setTab('users')}
-                      className="text-xs font-semibold text-[#F97316] hover:underline"
-                    >
-                      Gerenciar todos
-                    </button>
-                  </div>
-                  {stats.recentUsers.length === 0 ? (
-                    <div className="p-8 text-center text-sm text-slate-400">
-                      Nenhum assinante cadastrado ainda. Crie o primeiro em Usuários e Acesso.
-                    </div>
-                  ) : (
-                    <div className="overflow-x-auto">
-                      <table className="w-full text-left text-xs">
-                        <thead className="bg-[#0D1D38] text-slate-400">
-                          <tr>
-                            <th className="px-4 py-3 font-medium">Nome / Login</th>
-                            <th className="px-4 py-3 font-medium">Validade</th>
-                            <th className="px-4 py-3 font-medium">Status</th>
-                            <th className="px-4 py-3 font-medium text-right">Telas</th>
-                          </tr>
-                        </thead>
-                        <tbody className="divide-y divide-[#14294A]">
-                          {stats.recentUsers.map((u) => {
-                            const st = STATUS_LABELS[u.status] || STATUS_LABELS.inactive;
-                            return (
-                              <tr key={u.id} className="hover:bg-[#0D1E3A]">
-                                <td className="px-4 py-3">
-                                  <p className="font-semibold text-white">{u.name}</p>
-                                  <p className="text-slate-400 font-mono-tabular">@{u.username}</p>
-                                </td>
-                                <td className="px-4 py-3 font-mono-tabular text-slate-300">
-                                  {new Date(u.expires_at).toLocaleDateString('pt-BR')}
-                                </td>
-                                <td className={`px-4 py-3 font-semibold ${st.colorClass}`}>
-                                  {st.label}
-                                </td>
-                                <td className="px-4 py-3 text-right font-mono-tabular text-slate-300">
-                                  {u.device_limit}
-                                </td>
-                              </tr>
-                            );
-                          })}
-                        </tbody>
-                      </table>
-                    </div>
-                  )}
-                </div>
-
-                {/* Usage by Category */}
-                <div className="lg:col-span-5 rounded-xl bg-[#0A162B] border border-[#172C4D] p-5 flex flex-col gap-4">
+              <div className="rounded-xl bg-[#0A162B] border border-[#172C4D] overflow-hidden">
+                <div className="px-5 py-4 border-b border-[#172C4D] flex items-center justify-between">
                   <h2 className="font-display text-base font-bold text-white">
-                    Distribuição de Canais por Categoria
+                    Últimos usuários cadastrados
                   </h2>
-                  <div className="flex flex-col gap-3">
-                    {stats.usageByCategory.map((cat) => {
-                      const pct = stats.totalChannels > 0 ? Math.round((cat.count / stats.totalChannels) * 100) : 0;
-                      return (
-                        <div key={cat.label}>
-                          <div className="flex items-center justify-between text-xs mb-1">
-                            <span className="text-slate-300">{cat.label}</span>
-                            <span className="font-mono-tabular text-slate-400">
-                              {cat.count} ({pct}%)
-                            </span>
-                          </div>
-                          <div className="h-2 rounded-full bg-[#060D1A] overflow-hidden">
-                            <div className="h-full bg-[#F97316]" style={{ width: `${pct}%` }} />
-                          </div>
-                        </div>
-                      );
-                    })}
-                  </div>
+                  <button
+                    type="button"
+                    onClick={() => setTab('users')}
+                    className="text-xs font-semibold text-[#F97316] hover:underline"
+                  >
+                    Gerenciar todos
+                  </button>
                 </div>
+                {stats.recentUsers.length === 0 ? (
+                  <div className="p-8 text-center text-sm text-slate-400">
+                    Nenhum assinante cadastrado ainda. Crie o primeiro em Usuários e Acesso.
+                  </div>
+                ) : (
+                  <div className="overflow-x-auto">
+                    <table className="w-full text-left text-xs">
+                      <thead className="bg-[#0D1D38] text-slate-400">
+                        <tr>
+                          <th className="px-4 py-3 font-medium">Nome / Login</th>
+                          <th className="px-4 py-3 font-medium">Validade</th>
+                          <th className="px-4 py-3 font-medium">Status</th>
+                          <th className="px-4 py-3 font-medium text-right">Telas</th>
+                        </tr>
+                      </thead>
+                      <tbody className="divide-y divide-[#14294A]">
+                        {stats.recentUsers.map((u) => {
+                          const st = STATUS_LABELS[u.status] || STATUS_LABELS.inactive;
+                          return (
+                            <tr key={u.id} className="hover:bg-[#0D1E3A]">
+                              <td className="px-4 py-3">
+                                <p className="font-semibold text-white">{u.name}</p>
+                                <p className="text-slate-400 font-mono-tabular">@{u.username}</p>
+                              </td>
+                              <td className="px-4 py-3 font-mono-tabular text-slate-300">
+                                {new Date(u.expires_at).toLocaleDateString('pt-BR')}
+                              </td>
+                              <td className={`px-4 py-3 font-semibold ${st.colorClass}`}>
+                                {st.label}
+                              </td>
+                              <td className="px-4 py-3 text-right font-mono-tabular text-slate-300">
+                                {u.device_limit}
+                              </td>
+                            </tr>
+                          );
+                        })}
+                      </tbody>
+                    </table>
+                  </div>
+                )}
               </div>
             </div>
           )}
@@ -750,7 +783,7 @@ export const AdminPanel: React.FC<AdminPanelProps> = ({
                                   <button
                                     type="button"
                                     title="Bloquear e revogar acesso"
-                                    onClick={() => handleUserQuickAction(u.id, 'block')}
+                                    onClick={() => handleUserQuickAction(u, 'block')}
                                     className="rounded-md bg-red-950/60 border border-red-800/60 p-1.5 text-red-300 hover:bg-red-900"
                                   >
                                     <Ban className="h-3.5 w-3.5" />
@@ -759,7 +792,7 @@ export const AdminPanel: React.FC<AdminPanelProps> = ({
                                   <button
                                     type="button"
                                     title="Ativar / Desbloquear"
-                                    onClick={() => handleUserQuickAction(u.id, 'unblock')}
+                                    onClick={() => handleUserQuickAction(u, 'unblock')}
                                     className="rounded-md bg-emerald-950/60 border border-emerald-800/60 p-1.5 text-emerald-300 hover:bg-emerald-900"
                                   >
                                     <UserCheck className="h-3.5 w-3.5" />
@@ -768,7 +801,7 @@ export const AdminPanel: React.FC<AdminPanelProps> = ({
                                 <button
                                   type="button"
                                   title="Renovar +30 dias"
-                                  onClick={() => handleUserQuickAction(u.id, 'renew', 30)}
+                                  onClick={() => handleUserQuickAction(u, 'renew', 30)}
                                   className="rounded-md bg-[#13294B] border border-[#23457A] px-2 py-1 text-[11px] font-medium text-slate-200 hover:border-[#F97316]"
                                 >
                                   +30d
@@ -776,11 +809,21 @@ export const AdminPanel: React.FC<AdminPanelProps> = ({
                                 <button
                                   type="button"
                                   title="Revogar sessões ativas"
-                                  onClick={() => handleUserQuickAction(u.id, 'revoke_sessions')}
+                                  onClick={() => handleUserQuickAction(u, 'revoke_sessions')}
                                   className="rounded-md bg-[#13294B] border border-[#23457A] p-1.5 text-amber-300 hover:border-[#F97316]"
                                 >
                                   <ShieldAlert className="h-3.5 w-3.5" />
                                 </button>
+                                {u.claimed_uid && (
+                                  <button
+                                    type="button"
+                                    title="Liberar vínculo Google"
+                                    onClick={() => handleUserQuickAction(u, 'reset_claim')}
+                                    className="rounded-md bg-[#13294B] border border-[#23457A] p-1.5 text-sky-300 hover:border-[#F97316]"
+                                  >
+                                    <Link2Off className="h-3.5 w-3.5" />
+                                  </button>
+                                )}
                                 <button
                                   type="button"
                                   title="Editar"
@@ -804,7 +847,7 @@ export const AdminPanel: React.FC<AdminPanelProps> = ({
                                 <button
                                   type="button"
                                   title="Excluir"
-                                  onClick={() => handleDeleteUser(u.id)}
+                                  onClick={() => handleDeleteUser(u)}
                                   className="rounded-md bg-[#13294B] border border-[#23457A] p-1.5 text-red-400 hover:border-red-500"
                                 >
                                   <Trash2 className="h-3.5 w-3.5" />
@@ -824,30 +867,47 @@ export const AdminPanel: React.FC<AdminPanelProps> = ({
           {/* ==================== CANAIS M3U8 ==================== */}
           {tab === 'channels' && (
             <div className="flex flex-col gap-6">
-              <div className="flex items-center justify-between">
+              <div className="flex flex-wrap items-center justify-between gap-3">
                 <p className="text-sm text-slate-400">
                   Cadastre streams M3U8, valide a conectividade e defina a ordem de exibição.
                 </p>
-                <button
-                  type="button"
-                  onClick={() => {
-                    setEditingChannel(null);
-                    setChannelForm({
-                      name: '',
-                      logo_url: '',
-                      stream_url: '',
-                      category: 'Cinema & Séries',
-                      description: '',
-                      status: 'active',
-                      sort_order: channels.length + 1,
-                    });
-                    setChannelModalOpen(true);
-                  }}
-                  className="flex items-center gap-2 rounded-lg bg-[#F97316] px-4 py-2.5 text-xs font-semibold text-white hover:bg-[#EA580C]"
-                >
-                  <Plus className="h-4 w-4" />
-                  <span>Adicionar Canal</span>
-                </button>
+                <div className="flex items-center gap-2">
+                  {channels.length > 0 && (
+                    <button
+                      type="button"
+                      onClick={async () => {
+                        const removed = await adminClearAllChannels(adminUsername);
+                        await loadChannels();
+                        await loadDashboard();
+                        showToast('ok', `${removed} canal(is) removido(s) do Firestore.`);
+                      }}
+                      className="flex items-center gap-2 rounded-lg bg-red-950/60 border border-red-800/60 px-4 py-2.5 text-xs font-semibold text-red-200 hover:bg-red-900"
+                    >
+                      <Trash2 className="h-4 w-4" />
+                      <span>Limpar Todos os Canais</span>
+                    </button>
+                  )}
+                  <button
+                    type="button"
+                    onClick={() => {
+                      setEditingChannel(null);
+                      setChannelForm({
+                        name: '',
+                        logo_url: '',
+                        stream_url: '',
+                        category: 'Geral',
+                        description: '',
+                        status: 'active',
+                        sort_order: channels.length + 1,
+                      });
+                      setChannelModalOpen(true);
+                    }}
+                    className="flex items-center gap-2 rounded-lg bg-[#F97316] px-4 py-2.5 text-xs font-semibold text-white hover:bg-[#EA580C]"
+                  >
+                    <Plus className="h-4 w-4" />
+                    <span>Adicionar Canal</span>
+                  </button>
+                </div>
               </div>
 
               <div className="rounded-xl bg-[#0A162B] border border-[#172C4D] overflow-x-auto">
@@ -856,68 +916,74 @@ export const AdminPanel: React.FC<AdminPanelProps> = ({
                     <tr>
                       <th className="px-4 py-3 font-medium">Ordem</th>
                       <th className="px-4 py-3 font-medium">Canal</th>
-                      <th className="px-4 py-3 font-medium">Categoria</th>
                       <th className="px-4 py-3 font-medium">URL M3U8</th>
                       <th className="px-4 py-3 font-medium">Status</th>
                       <th className="px-4 py-3 font-medium text-right">Ações</th>
                     </tr>
                   </thead>
                   <tbody className="divide-y divide-[#14294A]">
-                    {channels.map((ch) => (
-                      <tr key={ch.id} className="hover:bg-[#0D1E3A]">
-                        <td className="px-4 py-3 font-mono-tabular text-slate-300">#{ch.sort_order}</td>
-                        <td className="px-4 py-3 font-semibold text-white">{ch.name}</td>
-                        <td className="px-4 py-3 text-slate-300">{ch.category}</td>
-                        <td className="px-4 py-3 max-w-xs">
-                          <p className="truncate font-mono-tabular text-slate-400">{ch.stream_url}</p>
-                          {channelTestResults[ch.id] && (
-                            <p className="mt-1 text-[11px] text-[#F97316]">{channelTestResults[ch.id]}</p>
-                          )}
-                        </td>
-                        <td className={`px-4 py-3 font-semibold ${ch.status === 'active' ? 'text-emerald-400' : 'text-slate-400'}`}>
-                          {ch.status === 'active' ? 'Ativo' : 'Inativo'}
-                        </td>
-                        <td className="px-4 py-3">
-                          <div className="flex items-center justify-end gap-1.5">
-                            <button
-                              type="button"
-                              onClick={() => handleTestChannel(ch)}
-                              disabled={testingChannelId === ch.id}
-                              className="flex items-center gap-1 rounded-md bg-[#13294B] border border-[#23457A] px-2.5 py-1.5 text-[11px] font-medium text-slate-200 hover:border-[#F97316]"
-                            >
-                              <RefreshCw className={`h-3 w-3 ${testingChannelId === ch.id ? 'animate-spin' : ''}`} />
-                              <span>Testar</span>
-                            </button>
-                            <button
-                              type="button"
-                              onClick={() => {
-                                setEditingChannel(ch);
-                                setChannelForm({
-                                  name: ch.name,
-                                  logo_url: ch.logo_url,
-                                  stream_url: ch.stream_url,
-                                  category: ch.category,
-                                  description: ch.description,
-                                  status: ch.status,
-                                  sort_order: ch.sort_order,
-                                });
-                                setChannelModalOpen(true);
-                              }}
-                              className="rounded-md bg-[#13294B] border border-[#23457A] p-1.5 text-slate-200 hover:border-[#F97316]"
-                            >
-                              <Edit3 className="h-3.5 w-3.5" />
-                            </button>
-                            <button
-                              type="button"
-                              onClick={() => handleDeleteChannel(ch.id)}
-                              className="rounded-md bg-[#13294B] border border-[#23457A] p-1.5 text-red-400 hover:border-red-500"
-                            >
-                              <Trash2 className="h-3.5 w-3.5" />
-                            </button>
-                          </div>
+                    {channels.length === 0 ? (
+                      <tr>
+                        <td colSpan={5} className="px-4 py-10 text-center text-slate-400">
+                          Nenhum canal cadastrado.
                         </td>
                       </tr>
-                    ))}
+                    ) : (
+                      channels.map((ch) => (
+                        <tr key={ch.id} className="hover:bg-[#0D1E3A]">
+                          <td className="px-4 py-3 font-mono-tabular text-slate-300">#{ch.sort_order}</td>
+                          <td className="px-4 py-3 font-semibold text-white">{ch.name}</td>
+                          <td className="px-4 py-3 max-w-xs">
+                            <p className="truncate font-mono-tabular text-slate-400">{ch.stream_url}</p>
+                            {channelTestResults[ch.id] && (
+                              <p className="mt-1 text-[11px] text-[#F97316]">{channelTestResults[ch.id]}</p>
+                            )}
+                          </td>
+                          <td className={`px-4 py-3 font-semibold ${ch.status === 'active' ? 'text-emerald-400' : 'text-slate-400'}`}>
+                            {ch.status === 'active' ? 'Ativo' : 'Inativo'}
+                          </td>
+                          <td className="px-4 py-3">
+                            <div className="flex items-center justify-end gap-1.5">
+                              <button
+                                type="button"
+                                onClick={() => handleTestChannel(ch)}
+                                disabled={testingChannelId === ch.id}
+                                className="flex items-center gap-1 rounded-md bg-[#13294B] border border-[#23457A] px-2.5 py-1.5 text-[11px] font-medium text-slate-200 hover:border-[#F97316]"
+                              >
+                                <RefreshCw className={`h-3 w-3 ${testingChannelId === ch.id ? 'animate-spin' : ''}`} />
+                                <span>Testar</span>
+                              </button>
+                              <button
+                                type="button"
+                                onClick={() => {
+                                  setEditingChannel(ch);
+                                  setChannelForm({
+                                    name: ch.name,
+                                    logo_url: ch.logo_url,
+                                    stream_url: ch.stream_url,
+                                    category: ch.category,
+                                    description: ch.description,
+                                    status: ch.status,
+                                    sort_order: ch.sort_order,
+                                  });
+                                  setChannelModalOpen(true);
+                                }}
+                                className="rounded-md bg-[#13294B] border border-[#23457A] p-1.5 text-slate-200 hover:border-[#F97316]"
+                              >
+                                <Edit3 className="h-3.5 w-3.5" />
+                              </button>
+                              <button
+                                type="button"
+                                onClick={() => handleDeleteChannel(ch)}
+                                className="rounded-md bg-[#13294B] border border-[#23457A] p-1.5 text-red-400 hover:border-red-500"
+                              >
+                                <Trash2 className="h-3.5 w-3.5" />
+                              </button>
+                            </div>
+                          </td>
+                        </tr>
+                      ))
+                    )}
                   </tbody>
                 </table>
               </div>
@@ -1014,7 +1080,7 @@ export const AdminPanel: React.FC<AdminPanelProps> = ({
                             </button>
                             <button
                               type="button"
-                              onClick={() => handleDeleteMovie(m.id)}
+                              onClick={() => handleDeleteMovie(m)}
                               className="rounded-md bg-[#13294B] border border-[#23457A] p-1.5 text-red-400 hover:border-red-500"
                             >
                               <Trash2 className="h-3.5 w-3.5" />
@@ -1077,7 +1143,7 @@ export const AdminPanel: React.FC<AdminPanelProps> = ({
                       <div className="flex items-center gap-2">
                         <button
                           type="button"
-                          onClick={() => handleAddSeason(ser.id)}
+                          onClick={() => handleAddSeason(ser)}
                           className="rounded-lg bg-[#13294B] border border-[#23457A] px-3 py-1.5 text-xs font-semibold text-slate-200 hover:border-[#F97316]"
                         >
                           + Temporada
@@ -1106,7 +1172,7 @@ export const AdminPanel: React.FC<AdminPanelProps> = ({
                         <button
                           type="button"
                           onClick={async () => {
-                            await apiFetch(`/api/admin/series/${ser.id}`, { method: 'DELETE' });
+                            await adminDeleteSeries(ser, adminUsername);
                             loadSeries();
                           }}
                           className="rounded-lg bg-[#13294B] border border-[#23457A] p-2 text-red-400 hover:border-red-500"
@@ -1177,7 +1243,7 @@ export const AdminPanel: React.FC<AdminPanelProps> = ({
                                   <button
                                     type="button"
                                     onClick={async () => {
-                                      await apiFetch(`/api/admin/episodes/${ep.id}`, { method: 'DELETE' });
+                                      await adminDeleteEpisode(ser.id, season.id, ep.id);
                                       loadSeries();
                                     }}
                                     className="text-red-400 hover:text-red-300"
@@ -1285,9 +1351,9 @@ export const AdminPanel: React.FC<AdminPanelProps> = ({
                     </h3>
                   </div>
                   <ul className="space-y-2 text-xs text-slate-300 leading-relaxed">
-                    <li>1. Crie o assinante em <strong>Usuários e Acesso</strong> definindo login, senha, validade e limite de telas.</li>
-                    <li>2. O aplicativo Android autentica em <span className="font-mono-tabular text-white">POST /api/auth/login</span> e valida cada reprodução em <span className="font-mono-tabular text-white">POST /api/playback/authorize</span>.</li>
-                    <li>3. Se a conta vencer ou for bloqueada no painel, a reprodução é bloqueada imediatamente no servidor.</li>
+                    <li>1. Crie o assinante em <strong>Usuários e Acesso</strong> definindo login, senha, validade e limite de telas no Firestore.</li>
+                    <li>2. Cada assinante conecta sua conta Google e valida o acesso e cada reprodução diretamente pelas regras de segurança do Firestore.</li>
+                    <li>3. Se a conta vencer ou for bloqueada no painel, as regras do Firestore bloqueiam o catálogo e a reprodução imediatamente.</li>
                   </ul>
                 </div>
               </div>
@@ -1426,27 +1492,15 @@ export const AdminPanel: React.FC<AdminPanelProps> = ({
               </button>
             </div>
             <form onSubmit={handleSaveChannel} className="flex flex-col gap-3.5 text-xs">
-              <div className="grid grid-cols-2 gap-3">
-                <div>
-                  <label className="block text-slate-300 mb-1">Nome do canal</label>
-                  <input
-                    type="text"
-                    required
-                    value={channelForm.name}
-                    onChange={(e) => setChannelForm({ ...channelForm, name: e.target.value })}
-                    className="w-full rounded-lg bg-[#060D1A] border border-[#1E3B68] px-3 py-2.5 text-white"
-                  />
-                </div>
-                <div>
-                  <label className="block text-slate-300 mb-1">Categoria</label>
-                  <input
-                    type="text"
-                    required
-                    value={channelForm.category}
-                    onChange={(e) => setChannelForm({ ...channelForm, category: e.target.value })}
-                    className="w-full rounded-lg bg-[#060D1A] border border-[#1E3B68] px-3 py-2.5 text-white"
-                  />
-                </div>
+              <div>
+                <label className="block text-slate-300 mb-1">Nome do canal</label>
+                <input
+                  type="text"
+                  required
+                  value={channelForm.name}
+                  onChange={(e) => setChannelForm({ ...channelForm, name: e.target.value })}
+                  className="w-full rounded-lg bg-[#060D1A] border border-[#1E3B68] px-3 py-2.5 text-white"
+                />
               </div>
               <div>
                 <label className="block text-slate-300 mb-1">URL M3U8 (HLS)</label>
@@ -1908,6 +1962,100 @@ export const AdminPanel: React.FC<AdminPanelProps> = ({
                   className="rounded-lg bg-[#F97316] px-5 py-2.5 font-semibold text-white hover:bg-[#EA580C]"
                 >
                   {editingEpisode ? 'Salvar Episódio' : 'Adicionar Episódio'}
+                </button>
+              </div>
+            </form>
+          </div>
+        </div>
+      )}
+
+      {/* ==================== MODAL: CREDENCIAIS ADMIN ==================== */}
+      {securityModalOpen && (
+        <div className="fixed inset-0 z-50 flex items-center justify-center bg-black/75 p-4 backdrop-blur-sm">
+          <div className="w-full max-w-md rounded-2xl bg-[#0A162B] border border-[#1E3B68] p-6 shadow-2xl">
+            <div className="flex items-center justify-between mb-4">
+              <h3 className="font-display text-lg font-bold text-white">
+                Credenciais do Administrador
+              </h3>
+              <button
+                type="button"
+                onClick={() => setSecurityModalOpen(false)}
+                className="text-slate-400 hover:text-white"
+              >
+                <X className="h-5 w-5" />
+              </button>
+            </div>
+            <form
+              onSubmit={async (e) => {
+                e.preventDefault();
+                if (securityForm.password !== securityForm.confirmPassword) {
+                  showToast('err', 'As senhas digitadas não coincidem.');
+                  return;
+                }
+                setSavingSecurity(true);
+                try {
+                  await setupAdminSecurityConfig(securityForm.username.trim(), securityForm.password);
+                  setSecurityModalOpen(false);
+                  showToast('ok', 'Identificador e senha administrativa atualizados no Firestore.');
+                } catch (err) {
+                  showToast(
+                    'err',
+                    err instanceof Error ? err.message : 'Erro ao atualizar credenciais.'
+                  );
+                } finally {
+                  setSavingSecurity(false);
+                }
+              }}
+              className="flex flex-col gap-3.5 text-xs"
+            >
+              <div>
+                <label className="block text-slate-300 mb-1">Usuário / CPF autorizado</label>
+                <input
+                  type="text"
+                  required
+                  value={securityForm.username}
+                  onChange={(e) => setSecurityForm({ ...securityForm, username: e.target.value })}
+                  className="w-full rounded-lg bg-[#060D1A] border border-[#1E3B68] px-3 py-2.5 text-white font-mono-tabular"
+                />
+              </div>
+              <div>
+                <label className="block text-slate-300 mb-1">Nova senha administrativa</label>
+                <input
+                  type="password"
+                  required
+                  minLength={6}
+                  value={securityForm.password}
+                  onChange={(e) => setSecurityForm({ ...securityForm, password: e.target.value })}
+                  className="w-full rounded-lg bg-[#060D1A] border border-[#1E3B68] px-3 py-2.5 text-white"
+                />
+              </div>
+              <div>
+                <label className="block text-slate-300 mb-1">Confirmar nova senha</label>
+                <input
+                  type="password"
+                  required
+                  minLength={6}
+                  value={securityForm.confirmPassword}
+                  onChange={(e) =>
+                    setSecurityForm({ ...securityForm, confirmPassword: e.target.value })
+                  }
+                  className="w-full rounded-lg bg-[#060D1A] border border-[#1E3B68] px-3 py-2.5 text-white"
+                />
+              </div>
+              <div className="mt-2 flex justify-end gap-2">
+                <button
+                  type="button"
+                  onClick={() => setSecurityModalOpen(false)}
+                  className="rounded-lg bg-[#13294B] px-4 py-2.5 text-slate-200"
+                >
+                  Cancelar
+                </button>
+                <button
+                  type="submit"
+                  disabled={savingSecurity}
+                  className="rounded-lg bg-[#F97316] px-5 py-2.5 font-semibold text-white hover:bg-[#EA580C] disabled:opacity-60"
+                >
+                  {savingSecurity ? 'Salvando...' : 'Salvar Nova Senha'}
                 </button>
               </div>
             </form>

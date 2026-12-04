@@ -15,6 +15,15 @@ import {
   User as UserIcon,
 } from 'lucide-react';
 import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react';
+import {
+  authorizeFirestorePlayback,
+  fetchSubscriberCatalog,
+  fetchUserAccountState,
+  revokeOwnUserDevice,
+  saveUserWatchHistory,
+  toggleUserFavorite,
+  type UserSessionRow,
+} from '../lib/firestoreRepo';
 import type {
   Channel,
   Episode,
@@ -39,16 +48,6 @@ interface StreamingAppProps {
   onLogout: () => void;
 }
 
-interface AccountSessionRow {
-  id: number;
-  device_id: string;
-  device_name: string;
-  ip: string;
-  created_at: string;
-  expires_at: string;
-  last_seen_at: string;
-}
-
 export const StreamingApp: React.FC<StreamingAppProps> = ({
   session,
   onSessionExpired,
@@ -63,11 +62,9 @@ export const StreamingApp: React.FC<StreamingAppProps> = ({
   const [loading, setLoading] = useState(true);
   const [accessError, setAccessError] = useState<string | null>(null);
 
-  // Filters & search
+  // Search
   const [channelSearch, setChannelSearch] = useState('');
-  const [channelCategory, setChannelCategory] = useState('Todas');
   const [vodSearch, setVodSearch] = useState('');
-  const [vodGenre, setVodGenre] = useState('Todos');
 
   // Modals & Player
   const [selectedMovie, setSelectedMovie] = useState<Movie | null>(null);
@@ -76,61 +73,42 @@ export const StreamingApp: React.FC<StreamingAppProps> = ({
 
   // Account info
   const [accountUser, setAccountUser] = useState<SubscriberUser>(session.user);
-  const [accountSessions, setAccountSessions] = useState<AccountSessionRow[]>([]);
-  const [currentSessionId, setCurrentSessionId] = useState<number>(0);
+  const [accountSessions, setAccountSessions] = useState<UserSessionRow[]>([]);
 
   const mainViewportRef = useRef<HTMLDivElement>(null);
-
-  const authHeaders = useCallback(
-    () => ({
-      'Content-Type': 'application/json',
-      Authorization: `Bearer ${session.token}`,
-    }),
-    [session.token]
-  );
+  const playerMediaRef = useRef<PlayerMediaItem | null>(null);
+  playerMediaRef.current = playerMedia;
 
   const fetchCatalog = useCallback(async () => {
     setLoading(true);
     try {
-      const res = await fetch('/api/app/catalog', {
-        headers: { Authorization: `Bearer ${session.token}` },
-      });
-      if (res.status === 401 || res.status === 403) {
-        const errData = await res.json().catch(() => ({}));
-        onSessionExpired(errData.error || 'Acesso encerrado ou expirado.');
+      const data = await fetchSubscriberCatalog();
+      setChannels(data.channels);
+      setMovies(data.movies);
+      setSeries(data.series);
+      setFavorites(data.favorites);
+      setHistory(data.history);
+    } catch (err) {
+      const msg = err instanceof Error ? err.message : 'Não foi possível carregar o catálogo.';
+      if (msg.includes('Sessão expirada') || msg.includes('Missing or insufficient permissions')) {
+        onSessionExpired('Acesso encerrado ou pendente de liberação no Firestore.');
         return;
       }
-      const data = await res.json();
-      setChannels(data.channels || []);
-      setMovies(data.movies || []);
-      setSeries(data.series || []);
-      setFavorites(data.favorites || []);
-      setHistory(data.history || []);
-    } catch {
-      setAccessError('Não foi possível carregar o catálogo.');
+      setAccessError(msg);
     } finally {
       setLoading(false);
     }
-  }, [onSessionExpired, session.token]);
+  }, [onSessionExpired]);
 
   const fetchAccount = useCallback(async () => {
     try {
-      const res = await fetch('/api/app/account', {
-        headers: { Authorization: `Bearer ${session.token}` },
-      });
-      if (res.status === 401 || res.status === 403) {
-        const errData = await res.json().catch(() => ({}));
-        onSessionExpired(errData.error || 'Sessão expirada.');
-        return;
-      }
-      const data = await res.json();
+      const data = await fetchUserAccountState(session.user.id);
       if (data.user) setAccountUser(data.user);
-      setAccountSessions(data.sessions || []);
-      setCurrentSessionId(data.currentSessionId || 0);
+      setAccountSessions(data.sessions);
     } catch {
       // Ignore transient error
     }
-  }, [onSessionExpired, session.token]);
+  }, [session.user.id]);
 
   useEffect(() => {
     fetchCatalog();
@@ -177,29 +155,44 @@ export const StreamingApp: React.FC<StreamingAppProps> = ({
     return () => window.removeEventListener('keydown', handleKeyDown);
   }, [playerMedia]);
 
-  // Server-side playback authorization before opening player
+  // Firestore playback authorization before opening player
   const authorizeAndPlay = useCallback(
     async (
       itemType: 'channel' | 'movie' | 'episode',
-      itemId: number,
+      itemId: string,
       extra?: Partial<PlayerMediaItem>
     ) => {
       setAccessError(null);
       try {
-        const res = await fetch('/api/playback/authorize', {
-          method: 'POST',
-          headers: authHeaders(),
-          body: JSON.stringify({ itemType, itemId }),
-        });
-        const data = await res.json();
-        if (res.status === 401 || res.status === 403) {
-          onSessionExpired(data.error || 'Seu acesso foi bloqueado ou expirou.');
-          return;
+        const seriesContext =
+          itemType === 'episode' && extra?.seriesId && extra?.seasonId
+            ? {
+                seriesId: extra.seriesId,
+                seasonId: extra.seasonId,
+                seriesTitle: extra.title || 'Série',
+              }
+            : undefined;
+
+        const data = await authorizeFirestorePlayback(
+          session.user.id,
+          session.sessionId,
+          session.user.username,
+          itemType,
+          itemId,
+          seriesContext
+        );
+
+        let posterUrl = extra?.posterUrl || '';
+        if (!posterUrl) {
+          if (itemType === 'channel') {
+            posterUrl = channels.find((c) => c.id === itemId)?.logo_url || '';
+          } else if (itemType === 'movie') {
+            posterUrl = movies.find((m) => m.id === itemId)?.poster_url || '';
+          } else if (itemType === 'episode' && extra?.seriesId) {
+            posterUrl = series.find((s) => s.id === extra.seriesId)?.poster_url || '';
+          }
         }
-        if (!res.ok) {
-          setAccessError(data.error || 'Conteúdo indisponível.');
-          return;
-        }
+
         setSelectedMovie(null);
         setSelectedSeries(null);
         setPlayerMedia({
@@ -208,57 +201,101 @@ export const StreamingApp: React.FC<StreamingAppProps> = ({
           title: data.title,
           subtitle: data.subtitle,
           streamUrl: data.streamUrl,
+          posterUrl,
           ...extra,
         });
-      } catch {
-        setAccessError('Falha ao validar reprodução com o servidor.');
+      } catch (err) {
+        const msg = err instanceof Error ? err.message : 'Falha ao validar reprodução.';
+        if (
+          msg.includes('sessão foi encerrada') ||
+          msg.includes('bloqueado ou expirado') ||
+          msg.includes('Sessão encerrada')
+        ) {
+          onSessionExpired(msg);
+          return;
+        }
+        setAccessError(msg);
       }
     },
-    [authHeaders, onSessionExpired]
+    [channels, movies, onSessionExpired, series, session.sessionId, session.user.id, session.user.username]
   );
 
   const handleSaveProgress = useCallback(
     async (
       itemType: 'channel' | 'movie' | 'episode',
-      itemId: number,
+      itemId: string,
       progressSeconds: number,
       durationSeconds: number,
       completed: boolean
     ) => {
       try {
-        await fetch('/api/app/history', {
-          method: 'POST',
-          headers: authHeaders(),
-          body: JSON.stringify({ itemType, itemId, progressSeconds, durationSeconds, completed }),
+        const active = playerMediaRef.current;
+        let title = active?.itemId === itemId ? active.title : '';
+        let subtitle = active?.itemId === itemId ? active.subtitle : '';
+        let posterUrl = active?.itemId === itemId ? active.posterUrl || '' : '';
+        let streamUrl = active?.itemId === itemId ? active.streamUrl : '';
+        let seriesId = active?.itemId === itemId ? active.seriesId || '' : '';
+        let seasonId = active?.itemId === itemId ? active.seasonId || '' : '';
+        let episodeNumber = active?.itemId === itemId ? active.episodeNumber || 0 : 0;
+
+        if (!streamUrl) {
+          if (itemType === 'channel') {
+            const ch = channels.find((c) => c.id === itemId);
+            if (ch) {
+              title = title || ch.name;
+              subtitle = subtitle || 'Ao vivo';
+              posterUrl = posterUrl || ch.logo_url;
+              streamUrl = ch.stream_url;
+            }
+          } else if (itemType === 'movie') {
+            const mv = movies.find((m) => m.id === itemId);
+            if (mv) {
+              title = title || mv.title;
+              subtitle = subtitle || `${mv.genre} · ${mv.release_year}`;
+              posterUrl = posterUrl || mv.poster_url;
+              streamUrl = mv.stream_url;
+            }
+          }
+        }
+
+        if (!streamUrl) return;
+
+        await saveUserWatchHistory({
+          itemType,
+          itemId,
+          title,
+          subtitle,
+          posterUrl,
+          streamUrl,
+          seriesId,
+          seasonId,
+          episodeNumber,
+          progressSeconds,
+          durationSeconds,
+          completed,
         });
         fetchCatalog();
       } catch {
         // Silent retry on next save
       }
     },
-    [authHeaders, fetchCatalog]
+    [channels, fetchCatalog, movies]
   );
 
   const handleToggleFavorite = useCallback(
-    async (itemType: 'channel' | 'movie' | 'series', itemId: number) => {
+    async (itemType: 'channel' | 'movie' | 'series', itemId: string) => {
       try {
-        const res = await fetch('/api/app/favorites/toggle', {
-          method: 'POST',
-          headers: authHeaders(),
-          body: JSON.stringify({ itemType, itemId }),
-        });
-        if (res.ok) {
-          fetchCatalog();
-        }
+        await toggleUserFavorite(itemType, itemId);
+        fetchCatalog();
       } catch {
         // Ignore
       }
     },
-    [authHeaders, fetchCatalog]
+    [fetchCatalog]
   );
 
   const isFavorited = useCallback(
-    (itemType: 'channel' | 'movie' | 'series', itemId: number) =>
+    (itemType: 'channel' | 'movie' | 'series', itemId: string) =>
       favorites.some((f) => f.item_type === itemType && f.item_id === itemId),
     [favorites]
   );
@@ -270,6 +307,11 @@ export const StreamingApp: React.FC<StreamingAppProps> = ({
       const nextEp = currentIdx >= 0 && currentIdx + 1 < allEps.length ? allEps[currentIdx + 1] : undefined;
 
       authorizeAndPlay('episode', ep.id, {
+        title: ser.title,
+        posterUrl: ser.poster_url,
+        seriesId: ser.id,
+        seasonId: ep.season_id,
+        episodeNumber: ep.episode_number,
         resumeSeconds,
         hasNextEpisode: Boolean(nextEp),
         onNextEpisode: nextEp ? () => playSeriesEpisode(ser, nextEp, 0) : undefined,
@@ -283,49 +325,31 @@ export const StreamingApp: React.FC<StreamingAppProps> = ({
     [movies]
   );
 
-  const channelCategories = useMemo(
-    () => ['Todas', ...Array.from(new Set(channels.map((c) => c.category)))],
-    [channels]
-  );
-
-  const vodGenres = useMemo(() => {
-    const all = [...movies.map((m) => m.genre), ...series.map((s) => s.genre)];
-    return ['Todos', ...Array.from(new Set(all))];
-  }, [movies, series]);
-
   const filteredChannels = useMemo(
     () =>
       channels.filter((c) => {
-        const catMatch = channelCategory === 'Todas' || c.category === channelCategory;
-        const searchMatch =
-          !channelSearch.trim() ||
-          c.name.toLowerCase().includes(channelSearch.toLowerCase()) ||
-          c.category.toLowerCase().includes(channelSearch.toLowerCase());
-        return catMatch && searchMatch;
+        if (!channelSearch.trim()) return true;
+        return c.name.toLowerCase().includes(channelSearch.toLowerCase());
       }),
-    [channels, channelCategory, channelSearch]
+    [channels, channelSearch]
   );
 
   const filteredMovies = useMemo(
     () =>
       movies.filter((m) => {
-        const gMatch = vodGenre === 'Todos' || m.genre === vodGenre;
-        const sMatch =
-          !vodSearch.trim() || m.title.toLowerCase().includes(vodSearch.toLowerCase());
-        return gMatch && sMatch;
+        if (!vodSearch.trim()) return true;
+        return m.title.toLowerCase().includes(vodSearch.toLowerCase());
       }),
-    [movies, vodGenre, vodSearch]
+    [movies, vodSearch]
   );
 
   const filteredSeries = useMemo(
     () =>
       series.filter((s) => {
-        const gMatch = vodGenre === 'Todos' || s.genre === vodGenre;
-        const sMatch =
-          !vodSearch.trim() || s.title.toLowerCase().includes(vodSearch.toLowerCase());
-        return gMatch && sMatch;
+        if (!vodSearch.trim()) return true;
+        return s.title.toLowerCase().includes(vodSearch.toLowerCase());
       }),
-    [series, vodGenre, vodSearch]
+    [series, vodSearch]
   );
 
   const continueWatching = useMemo(
@@ -343,7 +367,7 @@ export const StreamingApp: React.FC<StreamingAppProps> = ({
     { id: 'account', label: 'Minha conta', icon: UserIcon },
   ];
 
-  const getMovieResume = (movieId: number): number => {
+  const getMovieResume = (movieId: string): number => {
     const row = history.find((h) => h.item_type === 'movie' && h.item_id === movieId && !h.completed);
     return row ? row.progress_seconds : 0;
   };
@@ -527,7 +551,14 @@ export const StreamingApp: React.FC<StreamingAppProps> = ({
                                   if (ser && ep) {
                                     playSeriesEpisode(ser, ep, item.progress_seconds);
                                   } else {
-                                    authorizeAndPlay('episode', item.item_id, { resumeSeconds: item.progress_seconds });
+                                    authorizeAndPlay('episode', item.item_id, {
+                                      title: item.title || 'Série',
+                                      seriesId: item.series_id,
+                                      seasonId: item.season_id,
+                                      episodeNumber: item.episode_number,
+                                      posterUrl: item.poster_url,
+                                      resumeSeconds: item.progress_seconds,
+                                    });
                                   }
                                 }
                               }}
@@ -539,85 +570,91 @@ export const StreamingApp: React.FC<StreamingAppProps> = ({
                   )}
 
                   {/* Canais ao Vivo */}
-                  <section>
-                    <div className="flex items-center justify-between mb-4">
-                      <h2 className="font-display text-xl font-bold text-white">Canais ao vivo</h2>
-                      <button
-                        type="button"
-                        onClick={() => setActiveTab('live')}
-                        className="text-xs font-semibold text-[#F97316] hover:underline"
-                      >
-                        Ver todos os canais
-                      </button>
-                    </div>
-                    <div className="grid grid-cols-2 sm:grid-cols-3 lg:grid-cols-5 gap-4">
-                      {channels.slice(0, 5).map((ch) => (
-                        <MediaCard
-                          key={ch.id}
-                          title={ch.name}
-                          meta={`Ao vivo · ${ch.category}`}
-                          imageUrl={ch.logo_url}
-                          aspect="landscape"
-                          isLive
-                          onClick={() =>
-                            authorizeAndPlay('channel', ch.id, {
-                              channelList: channels,
-                            })
-                          }
-                        />
-                      ))}
-                    </div>
-                  </section>
+                  {channels.length > 0 && (
+                    <section>
+                      <div className="flex items-center justify-between mb-4">
+                        <h2 className="font-display text-xl font-bold text-white">Canais ao vivo</h2>
+                        <button
+                          type="button"
+                          onClick={() => setActiveTab('live')}
+                          className="text-xs font-semibold text-[#F97316] hover:underline"
+                        >
+                          Ver todos os canais
+                        </button>
+                      </div>
+                      <div className="grid grid-cols-2 sm:grid-cols-3 lg:grid-cols-5 gap-4">
+                        {channels.slice(0, 5).map((ch) => (
+                          <MediaCard
+                            key={ch.id}
+                            title={ch.name}
+                            meta="Ao vivo"
+                            imageUrl={ch.logo_url}
+                            aspect="landscape"
+                            isLive
+                            onClick={() =>
+                              authorizeAndPlay('channel', ch.id, {
+                                channelList: channels,
+                              })
+                            }
+                          />
+                        ))}
+                      </div>
+                    </section>
+                  )}
 
                   {/* Filmes em Destaque */}
-                  <section>
-                    <div className="flex items-center justify-between mb-4">
-                      <h2 className="font-display text-xl font-bold text-white">Filmes em destaque</h2>
-                      <button
-                        type="button"
-                        onClick={() => setActiveTab('movies')}
-                        className="text-xs font-semibold text-[#F97316] hover:underline"
-                      >
-                        Explorar catálogo
-                      </button>
-                    </div>
-                    <div className="grid grid-cols-2 sm:grid-cols-3 lg:grid-cols-5 gap-4">
-                      {movies.map((m) => (
-                        <MediaCard
-                          key={m.id}
-                          title={m.title}
-                          meta={`${m.genre} · ${m.release_year}`}
-                          imageUrl={m.poster_url}
-                          onClick={() => setSelectedMovie(m)}
-                        />
-                      ))}
-                    </div>
-                  </section>
+                  {movies.length > 0 && (
+                    <section>
+                      <div className="flex items-center justify-between mb-4">
+                        <h2 className="font-display text-xl font-bold text-white">Filmes em destaque</h2>
+                        <button
+                          type="button"
+                          onClick={() => setActiveTab('movies')}
+                          className="text-xs font-semibold text-[#F97316] hover:underline"
+                        >
+                          Explorar catálogo
+                        </button>
+                      </div>
+                      <div className="grid grid-cols-2 sm:grid-cols-3 lg:grid-cols-5 gap-4">
+                        {movies.map((m) => (
+                          <MediaCard
+                            key={m.id}
+                            title={m.title}
+                            meta={`${m.genre} · ${m.release_year}`}
+                            imageUrl={m.poster_url}
+                            onClick={() => setSelectedMovie(m)}
+                          />
+                        ))}
+                      </div>
+                    </section>
+                  )}
 
                   {/* Séries & Últimos Adicionados */}
-                  <section>
-                    <div className="flex items-center justify-between mb-4">
-                      <h2 className="font-display text-xl font-bold text-white">Séries e lançamentos</h2>
-                      <button
-                        type="button"
-                        onClick={() => setActiveTab('series')}
-                        className="text-xs font-semibold text-[#F97316] hover:underline"
-                      >
-                        Ver séries
-                      </button>
-                    </div>
-                    <div className="grid grid-cols-2 sm:grid-cols-3 lg:grid-cols-5 gap-4">
-                      {series.map((s) => (
-                        <MediaCard
-                          key={s.id}
-                          title={s.title}
-                          meta={`${s.genre} · ${s.seasons?.length || 1} temp.`}
-                          imageUrl={s.poster_url}
-                          onClick={() => setSelectedSeries(s)}
-                        />
-                      ))}
-                    </div>
-                  </section>
+                  {series.length > 0 && (
+                    <section>
+                      <div className="flex items-center justify-between mb-4">
+                        <h2 className="font-display text-xl font-bold text-white">Séries e lançamentos</h2>
+                        <button
+                          type="button"
+                          onClick={() => setActiveTab('series')}
+                          className="text-xs font-semibold text-[#F97316] hover:underline"
+                        >
+                          Ver séries
+                        </button>
+                      </div>
+                      <div className="grid grid-cols-2 sm:grid-cols-3 lg:grid-cols-5 gap-4">
+                        {series.map((s) => (
+                          <MediaCard
+                            key={s.id}
+                            title={s.title}
+                            meta={`${s.genre} · ${s.seasons?.length || 1} temp.`}
+                            imageUrl={s.poster_url}
+                            onClick={() => setSelectedSeries(s)}
+                          />
+                        ))}
+                      </div>
+                    </section>
+                  )}
                 </div>
               </div>
             )}
@@ -645,28 +682,11 @@ export const StreamingApp: React.FC<StreamingAppProps> = ({
                   </div>
                 </div>
 
-                {/* Category Filter Bar */}
-                <div className="flex items-center gap-2 overflow-x-auto no-scrollbar pb-1">
-                  {channelCategories.map((cat) => (
-                    <button
-                      key={cat}
-                      type="button"
-                      data-tv-focusable="true"
-                      onClick={() => setChannelCategory(cat)}
-                      className={`rounded-lg px-4 py-2 text-xs font-semibold transition-colors whitespace-nowrap shrink-0 ${
-                        channelCategory === cat
-                          ? 'bg-[#F97316] text-white'
-                          : 'bg-[#0C1B34] border border-[#183159] text-slate-300 hover:border-[#F97316]'
-                      }`}
-                    >
-                      {cat}
-                    </button>
-                  ))}
-                </div>
-
                 {filteredChannels.length === 0 ? (
                   <div className="rounded-2xl bg-[#0A162B] border border-[#172C4D] p-10 text-center text-sm text-slate-400">
-                    Nenhum canal encontrado para esta busca.
+                    {channels.length === 0
+                      ? 'Nenhum canal cadastrado no momento.'
+                      : 'Nenhum canal encontrado para esta busca.'}
                   </div>
                 ) : (
                   <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 gap-4">
@@ -704,7 +724,7 @@ export const StreamingApp: React.FC<StreamingAppProps> = ({
                                 {ch.name}
                               </h3>
                               <p className="text-xs text-slate-400 truncate">
-                                {ch.category} · Ao vivo
+                                Transmissão ao vivo
                               </p>
                               {ch.description && (
                                 <p className="mt-1 text-[11px] text-slate-500 truncate">
@@ -770,27 +790,9 @@ export const StreamingApp: React.FC<StreamingAppProps> = ({
                   </div>
                 </div>
 
-                <div className="flex items-center gap-2 overflow-x-auto no-scrollbar pb-1">
-                  {vodGenres.map((g) => (
-                    <button
-                      key={g}
-                      type="button"
-                      data-tv-focusable="true"
-                      onClick={() => setVodGenre(g)}
-                      className={`rounded-lg px-4 py-2 text-xs font-semibold transition-colors whitespace-nowrap shrink-0 ${
-                        vodGenre === g
-                          ? 'bg-[#F97316] text-white'
-                          : 'bg-[#0C1B34] border border-[#183159] text-slate-300 hover:border-[#F97316]'
-                      }`}
-                    >
-                      {g}
-                    </button>
-                  ))}
-                </div>
-
                 {filteredMovies.length === 0 ? (
                   <div className="rounded-2xl bg-[#0A162B] border border-[#172C4D] p-10 text-center text-sm text-slate-400">
-                    Nenhum filme encontrado nesta categoria.
+                    Nenhum filme encontrado.
                   </div>
                 ) : (
                   <div className="grid grid-cols-2 sm:grid-cols-3 lg:grid-cols-5 gap-5">
@@ -830,27 +832,9 @@ export const StreamingApp: React.FC<StreamingAppProps> = ({
                   </div>
                 </div>
 
-                <div className="flex items-center gap-2 overflow-x-auto no-scrollbar pb-1">
-                  {vodGenres.map((g) => (
-                    <button
-                      key={g}
-                      type="button"
-                      data-tv-focusable="true"
-                      onClick={() => setVodGenre(g)}
-                      className={`rounded-lg px-4 py-2 text-xs font-semibold transition-colors whitespace-nowrap shrink-0 ${
-                        vodGenre === g
-                          ? 'bg-[#F97316] text-white'
-                          : 'bg-[#0C1B34] border border-[#183159] text-slate-300 hover:border-[#F97316]'
-                      }`}
-                    >
-                      {g}
-                    </button>
-                  ))}
-                </div>
-
                 {filteredSeries.length === 0 ? (
                   <div className="rounded-2xl bg-[#0A162B] border border-[#172C4D] p-10 text-center text-sm text-slate-400">
-                    Nenhuma série encontrada nesta categoria.
+                    Nenhuma série encontrada.
                   </div>
                 ) : (
                   <div className="grid grid-cols-2 sm:grid-cols-3 lg:grid-cols-5 gap-5">
@@ -917,7 +901,7 @@ export const StreamingApp: React.FC<StreamingAppProps> = ({
                         <MediaCard
                           key={`fav-c-${ch.id}`}
                           title={ch.name}
-                          meta={`Canal · ${ch.category}`}
+                          meta="Canal ao vivo"
                           imageUrl={ch.logo_url}
                           aspect="landscape"
                           isLive
@@ -970,6 +954,11 @@ export const StreamingApp: React.FC<StreamingAppProps> = ({
                                 playSeriesEpisode(ser, ep, item.completed ? 0 : item.progress_seconds);
                               } else {
                                 authorizeAndPlay('episode', item.item_id, {
+                                  title: item.title || 'Série',
+                                  seriesId: item.series_id,
+                                  seasonId: item.season_id,
+                                  episodeNumber: item.episode_number,
+                                  posterUrl: item.poster_url,
                                   resumeSeconds: item.completed ? 0 : item.progress_seconds,
                                 });
                               }
@@ -1044,7 +1033,7 @@ export const StreamingApp: React.FC<StreamingAppProps> = ({
                   </div>
                   <div className="divide-y divide-[#14294A]">
                     {accountSessions.map((s) => {
-                      const isCurrent = s.id === currentSessionId;
+                      const isCurrent = s.id === session.sessionId;
                       return (
                         <div key={s.id} className="flex items-center justify-between gap-4 px-5 py-4">
                           <div className="min-w-0">
@@ -1052,18 +1041,14 @@ export const StreamingApp: React.FC<StreamingAppProps> = ({
                               {s.device_name} {isCurrent ? '(Este dispositivo)' : ''}
                             </p>
                             <p className="text-xs text-slate-400 font-mono-tabular">
-                              IP {s.ip} · Ativo em {new Date(s.last_seen_at).toLocaleString('pt-BR')}
+                              Sessão autenticada · Ativo em {new Date(s.last_seen_at).toLocaleString('pt-BR')}
                             </p>
                           </div>
                           {!isCurrent && (
                             <button
                               type="button"
                               onClick={async () => {
-                                await fetch('/api/app/account/revoke-device', {
-                                  method: 'POST',
-                                  headers: authHeaders(),
-                                  body: JSON.stringify({ sessionId: s.id }),
-                                });
+                                await revokeOwnUserDevice(s.id);
                                 fetchAccount();
                               }}
                               className="rounded-lg bg-[#13294B] border border-[#23457A] px-3 py-1.5 text-xs font-medium text-slate-200 hover:border-[#F97316] shrink-0"
@@ -1121,6 +1106,7 @@ export const StreamingApp: React.FC<StreamingAppProps> = ({
                     title: `${m.title} — Trailer`,
                     subtitle: `${m.genre} · ${m.release_year}`,
                     streamUrl: m.trailer_url,
+                    posterUrl: m.poster_url,
                   });
                 }
               : undefined

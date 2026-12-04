@@ -1,29 +1,71 @@
-import { AlertCircle, ArrowLeft, Lock, ShieldCheck, User } from 'lucide-react';
+import { AlertCircle, ArrowLeft, KeyRound, Lock, LogOut, ShieldCheck, User } from 'lucide-react';
 import React, { useEffect, useState } from 'react';
+import {
+  fetchAdminEnvStatus,
+  fetchAdminSecurityConfig,
+  setupAdminSecurityConfig,
+  verifyAdminCredentials,
+  type AdminSecurityConfig,
+} from '../lib/firestoreRepo';
 import { BrandMark } from './BrandMark';
+import { useFirebase } from './FirebaseProvider';
 
 interface AdminLoginScreenProps {
-  onSuccess: (token: string) => void;
+  onSuccess: (adminUsername: string) => void;
   onBackToApp: () => void;
 }
+
+const AUTHORIZED_ADMIN_EMAIL = 'dyssportoficial@gmail.com';
 
 export const AdminLoginScreen: React.FC<AdminLoginScreenProps> = ({
   onSuccess,
   onBackToApp,
 }) => {
+  const { firebaseUser, authReady, authError, signInWithGoogle, signOutFirebase } = useFirebase();
+
+  const [config, setConfig] = useState<AdminSecurityConfig | null>(null);
   const [setupRequired, setSetupRequired] = useState<boolean | null>(null);
+  const [envOverride, setEnvOverride] = useState(false);
+  const [redefineMode, setRedefineMode] = useState(false);
   const [username, setUsername] = useState('');
   const [password, setPassword] = useState('');
   const [confirmPassword, setConfirmPassword] = useState('');
   const [loading, setLoading] = useState(false);
   const [errorMsg, setErrorMsg] = useState<string | null>(null);
 
+  const isAuthorizedGoogleAccount =
+    Boolean(firebaseUser?.email) &&
+    firebaseUser?.email?.toLowerCase() === AUTHORIZED_ADMIN_EMAIL;
+
   useEffect(() => {
-    fetch('/api/admin/auth/status')
-      .then((r) => r.json())
-      .then((data) => setSetupRequired(Boolean(data.setupRequired)))
-      .catch(() => setSetupRequired(false));
-  }, []);
+    let cancelled = false;
+    if (!authReady || !isAuthorizedGoogleAccount) {
+      setSetupRequired(null);
+      setConfig(null);
+      setEnvOverride(false);
+      setRedefineMode(false);
+      return;
+    }
+
+    Promise.all([fetchAdminSecurityConfig(), fetchAdminEnvStatus()])
+      .then(([cfg, envStatus]) => {
+        if (cancelled) return;
+        setConfig(cfg);
+        setEnvOverride(envStatus.envConfigured);
+        setSetupRequired(!envStatus.envConfigured && cfg === null);
+      })
+      .catch((err) => {
+        if (cancelled) return;
+        setErrorMsg(err instanceof Error ? err.message : 'Falha ao consultar Firestore.');
+        setSetupRequired(false);
+      });
+
+    return () => {
+      cancelled = true;
+    };
+  }, [authReady, isAuthorizedGoogleAccount]);
+
+  const isConfiguring = Boolean(setupRequired || redefineMode);
 
   const handleSubmit = async (e: React.FormEvent) => {
     e.preventDefault();
@@ -34,31 +76,28 @@ export const AdminLoginScreen: React.FC<AdminLoginScreenProps> = ({
       return;
     }
 
-    if (setupRequired && password !== confirmPassword) {
+    if (isConfiguring && password !== confirmPassword) {
       setErrorMsg('As senhas digitadas não coincidem.');
       return;
     }
 
     setLoading(true);
     try {
-      const endpoint = setupRequired ? '/api/admin/auth/setup' : '/api/admin/auth/login';
-      const res = await fetch(endpoint, {
-        method: 'POST',
-        headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({ username: username.trim(), password }),
-      });
-      const data = await res.json();
-      if (!res.ok) {
-        setErrorMsg(data.error || 'Falha na autenticação administrativa.');
-        return;
+      if (isConfiguring) {
+        const res = await setupAdminSecurityConfig(username.trim(), password);
+        onSuccess(res.adminUsername);
+      } else {
+        const adminUsername = await verifyAdminCredentials(username.trim(), password, config);
+        onSuccess(adminUsername);
       }
-      onSuccess(data.token);
-    } catch {
-      setErrorMsg('Erro de comunicação com o servidor.');
+    } catch (err) {
+      setErrorMsg(err instanceof Error ? err.message : 'Falha na autenticação administrativa.');
     } finally {
       setLoading(false);
     }
   };
+
+  const activeError = errorMsg || authError;
 
   return (
     <div className="min-h-screen bg-[#060D1A] text-slate-100 flex flex-col">
@@ -82,27 +121,96 @@ export const AdminLoginScreen: React.FC<AdminLoginScreenProps> = ({
             </div>
             <div>
               <h1 className="font-display text-xl font-bold text-white">
-                {setupRequired ? 'Configurar Administrador' : 'Painel Administrativo'}
+                {redefineMode
+                  ? 'Redefinir Credenciais Admin'
+                  : setupRequired
+                  ? 'Configurar Administrador'
+                  : 'Painel Administrativo'}
               </h1>
               <p className="text-xs text-slate-400">
-                {setupRequired
-                  ? 'Defina o identificador exclusivo e a senha mestre de gerenciamento.'
+                {isConfiguring
+                  ? 'Defina o identificador exclusivo e a senha mestre no Firestore.'
                   : 'Acesso restrito exclusivamente ao administrador autorizado.'}
               </p>
             </div>
           </div>
 
-          {errorMsg && (
-            <div className="mb-4 flex items-start gap-2.5 rounded-xl bg-red-950/60 border border-red-700/60 p-3.5 text-xs text-red-200">
-              <AlertCircle className="h-4 w-4 text-red-400 shrink-0 mt-0.5" />
-              <span>{errorMsg}</span>
+          {activeError && (
+            <div className="mb-4 flex flex-col gap-2.5 rounded-xl bg-red-950/60 border border-red-700/60 p-3.5 text-xs text-red-200">
+              <div className="flex items-start gap-2.5">
+                <AlertCircle className="h-4 w-4 text-red-400 shrink-0 mt-0.5" />
+                <span>{activeError}</span>
+              </div>
+              {isAuthorizedGoogleAccount && !isConfiguring && !envOverride && (
+                <button
+                  type="button"
+                  onClick={() => {
+                    setErrorMsg(null);
+                    setPassword('');
+                    setConfirmPassword('');
+                    setRedefineMode(true);
+                  }}
+                  className="self-start rounded-md bg-[#F97316] px-3 py-1.5 text-[11px] font-semibold text-white hover:bg-[#EA580C] transition-colors"
+                >
+                  Definir novo usuário e senha agora
+                </button>
+              )}
             </div>
           )}
 
-          {setupRequired === null ? (
-            <div className="py-8 text-center text-sm text-slate-400">Verificando status do servidor...</div>
+          {!authReady ? (
+            <div className="py-8 text-center text-sm text-slate-400">
+              Verificando autenticação Firebase...
+            </div>
+          ) : !firebaseUser ? (
+            <div className="mt-4 flex flex-col gap-4">
+              <p className="text-xs text-slate-300 leading-relaxed">
+                Conecte a conta Google administrativa autorizada (<span className="font-mono-tabular text-white">{AUTHORIZED_ADMIN_EMAIL}</span>) para liberar o acesso ao banco de dados Firestore.
+              </p>
+              <button
+                type="button"
+                onClick={() => void signInWithGoogle()}
+                className="rounded-lg bg-[#F97316] px-6 py-3 text-sm font-semibold text-white hover:bg-[#EA580C] transition-colors"
+              >
+                Conectar com Google
+              </button>
+            </div>
+          ) : !isAuthorizedGoogleAccount ? (
+            <div className="mt-4 flex flex-col gap-4">
+              <div className="rounded-xl bg-[#102547] border border-[#224A87] p-4 text-xs text-slate-200 leading-relaxed">
+                Conta conectada: <span className="font-mono-tabular text-white">{firebaseUser.email}</span>.
+                <br />
+                Apenas a conta administrativa autorizada pode gerenciar o painel no Firestore.
+              </div>
+              <button
+                type="button"
+                onClick={async () => {
+                  await signOutFirebase();
+                  await signInWithGoogle();
+                }}
+                className="flex items-center justify-center gap-2 rounded-lg bg-[#F97316] px-5 py-3 text-xs font-semibold text-white hover:bg-[#EA580C]"
+              >
+                <LogOut className="h-4 w-4" />
+                <span>Trocar para conta Google autorizada</span>
+              </button>
+            </div>
+          ) : setupRequired === null ? (
+            <div className="py-8 text-center text-sm text-slate-400">
+              Verificando configuração no Firestore...
+            </div>
           ) : (
             <form onSubmit={handleSubmit} className="flex flex-col gap-4 mt-4">
+              <div className="flex items-center justify-between gap-2 rounded-lg bg-[#060D1A] border border-[#183159] px-3 py-2 text-[11px] text-slate-300">
+                <span className="truncate font-mono-tabular">{firebaseUser.email}</span>
+                <button
+                  type="button"
+                  onClick={() => void signOutFirebase()}
+                  className="text-[#F97316] hover:underline shrink-0"
+                >
+                  Sair
+                </button>
+              </div>
+
               <div>
                 <label className="block text-xs font-medium text-slate-300 mb-1.5" htmlFor="admin-user">
                   Usuário / CPF do Administrador
@@ -124,7 +232,7 @@ export const AdminLoginScreen: React.FC<AdminLoginScreenProps> = ({
 
               <div>
                 <label className="block text-xs font-medium text-slate-300 mb-1.5" htmlFor="admin-pass">
-                  {setupRequired ? 'Nova senha administrativa (mín. 6 caracteres)' : 'Senha administrativa'}
+                  {isConfiguring ? 'Nova senha administrativa (mín. 6 caracteres)' : 'Senha administrativa'}
                 </label>
                 <div className="relative">
                   <Lock className="absolute left-3.5 top-1/2 -translate-y-1/2 h-4 w-4 text-slate-400" />
@@ -132,8 +240,8 @@ export const AdminLoginScreen: React.FC<AdminLoginScreenProps> = ({
                     id="admin-pass"
                     type="password"
                     required
-                    minLength={setupRequired ? 6 : 1}
-                    autoComplete={setupRequired ? 'new-password' : 'current-password'}
+                    minLength={isConfiguring ? 6 : 1}
+                    autoComplete={isConfiguring ? 'new-password' : 'current-password'}
                     value={password}
                     onChange={(e) => setPassword(e.target.value)}
                     placeholder="••••••••"
@@ -142,7 +250,7 @@ export const AdminLoginScreen: React.FC<AdminLoginScreenProps> = ({
                 </div>
               </div>
 
-              {setupRequired && (
+              {isConfiguring && (
                 <div>
                   <label className="block text-xs font-medium text-slate-300 mb-1.5" htmlFor="admin-pass-confirm">
                     Confirmar senha administrativa
@@ -171,10 +279,30 @@ export const AdminLoginScreen: React.FC<AdminLoginScreenProps> = ({
               >
                 {loading
                   ? 'Processando...'
-                  : setupRequired
-                  ? 'Salvar e Entrar no Painel'
+                  : isConfiguring
+                  ? 'Salvar no Firestore e Entrar'
                   : 'Entrar no Painel'}
               </button>
+
+              {!setupRequired && !envOverride && (
+                <button
+                  type="button"
+                  onClick={() => {
+                    setErrorMsg(null);
+                    setPassword('');
+                    setConfirmPassword('');
+                    setRedefineMode((prev) => !prev);
+                  }}
+                  className="mt-1 flex items-center justify-center gap-1.5 text-xs text-slate-400 hover:text-[#F97316] transition-colors"
+                >
+                  <KeyRound className="h-3.5 w-3.5" />
+                  <span>
+                    {redefineMode
+                      ? 'Voltar para o login normal'
+                      : 'Redefinir identificador / senha de acesso'}
+                  </span>
+                </button>
+              )}
             </form>
           )}
         </div>

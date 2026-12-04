@@ -22,10 +22,14 @@ import type { Channel } from '../types';
 
 export interface PlayerMediaItem {
   itemType: 'channel' | 'movie' | 'episode';
-  itemId: number;
+  itemId: string;
   title: string;
   subtitle: string;
   streamUrl: string;
+  posterUrl?: string;
+  seriesId?: string;
+  seasonId?: string;
+  episodeNumber?: number;
   resumeSeconds?: number;
   channelList?: Channel[];
   hasNextEpisode?: boolean;
@@ -38,7 +42,7 @@ interface HlsPlayerModalProps {
   onSelectChannel?: (channel: Channel) => void;
   onSaveProgress: (
     itemType: 'channel' | 'movie' | 'episode',
-    itemId: number,
+    itemId: string,
     progressSeconds: number,
     durationSeconds: number,
     completed: boolean

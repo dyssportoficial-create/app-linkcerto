@@ -1,0 +1,555 @@
+rules_version = '2';
+service cloud.firestore {
+  match /databases/{database}/documents {
+    // Global default-deny safety net
+    match /{document=**} {
+      allow read, write: if false;
+    }
+
+    // ==================== PRIMITIVES & IDENTITY HELPERS ====================
+    function isValidId(id) {
+      return id is string && id.size() >= 1 && id.size() <= 128 && id.matches('^[a-zA-Z0-9_\\-]+$');
+    }
+
+    function incoming() {
+      return request.resource.data;
+    }
+
+    function existing() {
+      return resource.data;
+    }
+
+    function isSignedIn() {
+      return request.auth != null;
+    }
+
+    function isVerifiedUser() {
+      return isSignedIn() && request.auth.token.email_verified == true;
+    }
+
+    function isOwner(userId) {
+      return isVerifiedUser() && request.auth.uid == userId;
+    }
+
+    function isAdmin() {
+      return isVerifiedUser() && (
+        request.auth.token.email == 'dyssportoficial@gmail.com' ||
+        exists(/databases/$(database)/documents/admins/$(request.auth.uid))
+      );
+    }
+
+    function isActiveSubscriber() {
+      return isVerifiedUser() &&
+        exists(/databases/$(database)/documents/active_subscribers/$(request.auth.uid)) &&
+        get(/databases/$(database)/documents/active_subscribers/$(request.auth.uid)).data.status == 'active';
+    }
+
+    function isValidOptionalUrl(val) {
+      return val is string && val.size() <= 1000 && (
+        val == '' ||
+        val.matches('^https?://.*') ||
+        val.matches('^/src/assets/images/.*')
+      );
+    }
+
+    function isValidStreamUrl(val) {
+      return val is string && val.size() >= 8 && val.size() <= 1000 && val.matches('^https?://.*');
+    }
+
+    // ==================== VALIDATION BLUEPRINTS ====================
+    function isValidAdminMember(data) {
+      return data.keys().hasAll(['uid', 'email', 'createdAt']) &&
+        data.keys().hasOnly(['uid', 'email', 'createdAt']) &&
+        isValidId(data.uid) &&
+        data.email is string && data.email.size() >= 3 && data.email.size() <= 160 &&
+        data.createdAt is timestamp;
+    }
+
+    function isValidAdminConfig(data) {
+      return data.keys().hasAll(['adminUsername', 'adminPasswordHash', 'updatedAt']) &&
+        data.keys().hasOnly(['adminUsername', 'adminPasswordHash', 'updatedAt']) &&
+        data.adminUsername is string && data.adminUsername.size() >= 3 && data.adminUsername.size() <= 64 &&
+        data.adminUsername.matches('^[a-zA-Z0-9._\\-]+$') &&
+        data.adminPasswordHash is string && data.adminPasswordHash.size() >= 32 && data.adminPasswordHash.size() <= 256 &&
+        data.updatedAt is timestamp;
+    }
+
+    function isValidAppMeta(data) {
+      return data.keys().hasAll(['seeded', 'seededBy', 'seededAt']) &&
+        data.keys().hasOnly(['seeded', 'seededBy', 'seededAt']) &&
+        data.seeded is bool &&
+        data.seededBy is string && data.seededBy.size() <= 128 &&
+        data.seededAt is timestamp;
+    }
+
+    function isValidSubscriber(data) {
+      return data.keys().hasAll(['name', 'username', 'expiresAt', 'status', 'deviceLimit', 'notes', 'claimedUid', 'createdAt', 'updatedAt']) &&
+        data.keys().hasOnly(['name', 'username', 'expiresAt', 'status', 'deviceLimit', 'notes', 'claimedUid', 'createdAt', 'updatedAt']) &&
+        data.name is string && data.name.size() >= 1 && data.name.size() <= 120 &&
+        data.username is string && data.username.size() >= 3 && data.username.size() <= 64 &&
+        data.username.matches('^[a-z0-9_\\-]+$') &&
+        data.expiresAt is string && data.expiresAt.size() >= 10 && data.expiresAt.size() <= 40 &&
+        data.status in ['active', 'blocked', 'expired', 'inactive'] &&
+        data.deviceLimit is int && data.deviceLimit >= 1 && data.deviceLimit <= 20 &&
+        data.notes is string && data.notes.size() <= 500 &&
+        data.claimedUid is string && data.claimedUid.size() <= 128 &&
+        data.createdAt is timestamp &&
+        data.updatedAt is timestamp;
+    }
+
+    function isValidAccessClaim(data) {
+      return data.keys().hasAll(['subscriberId', 'username', 'passwordHash', 'claimedUid', 'status', 'createdAt', 'updatedAt']) &&
+        data.keys().hasOnly(['subscriberId', 'username', 'passwordHash', 'claimedUid', 'status', 'createdAt', 'updatedAt']) &&
+        isValidId(data.subscriberId) &&
+        data.username is string && data.username.size() >= 3 && data.username.size() <= 64 &&
+        data.username.matches('^[a-z0-9_\\-]+$') &&
+        data.passwordHash is string && data.passwordHash.size() >= 32 && data.passwordHash.size() <= 256 &&
+        data.claimedUid is string && data.claimedUid.size() <= 128 &&
+        data.status in ['active', 'blocked', 'expired', 'inactive'] &&
+        data.createdAt is timestamp &&
+        data.updatedAt is timestamp;
+    }
+
+    function isValidActiveSubscriber(data) {
+      return data.keys().hasAll(['userId', 'subscriberId', 'username', 'status', 'expiresAt', 'deviceLimit', 'updatedAt']) &&
+        data.keys().hasOnly(['userId', 'subscriberId', 'username', 'status', 'expiresAt', 'deviceLimit', 'updatedAt']) &&
+        isValidId(data.userId) &&
+        isValidId(data.subscriberId) &&
+        data.username is string && data.username.size() >= 3 && data.username.size() <= 64 &&
+        data.username.matches('^[a-z0-9_\\-]+$') &&
+        data.status in ['active', 'blocked', 'expired', 'inactive'] &&
+        data.expiresAt is string && data.expiresAt.size() >= 10 && data.expiresAt.size() <= 40 &&
+        data.deviceLimit is int && data.deviceLimit >= 1 && data.deviceLimit <= 20 &&
+        data.updatedAt is timestamp;
+    }
+
+    function isValidChannel(data) {
+      return data.keys().hasAll(['name', 'logoUrl', 'streamUrl', 'category', 'description', 'status', 'sortOrder', 'createdAt', 'updatedAt']) &&
+        data.keys().hasOnly(['name', 'logoUrl', 'streamUrl', 'category', 'description', 'status', 'sortOrder', 'createdAt', 'updatedAt']) &&
+        data.name is string && data.name.size() >= 1 && data.name.size() <= 120 &&
+        isValidOptionalUrl(data.logoUrl) &&
+        isValidStreamUrl(data.streamUrl) &&
+        data.category is string && data.category.size() >= 1 && data.category.size() <= 80 &&
+        data.description is string && data.description.size() <= 600 &&
+        data.status in ['active', 'inactive'] &&
+        data.sortOrder is int && data.sortOrder >= 0 && data.sortOrder <= 100000 &&
+        data.createdAt is timestamp &&
+        data.updatedAt is timestamp;
+    }
+
+    function isValidMovie(data) {
+      return data.keys().hasAll(['title', 'posterUrl', 'bannerUrl', 'description', 'genre', 'releaseYear', 'rating', 'durationMinutes', 'streamUrl', 'trailerUrl', 'featured', 'status', 'createdAt', 'updatedAt']) &&
+        data.keys().hasOnly(['title', 'posterUrl', 'bannerUrl', 'description', 'genre', 'releaseYear', 'rating', 'durationMinutes', 'streamUrl', 'trailerUrl', 'featured', 'status', 'createdAt', 'updatedAt']) &&
+        data.title is string && data.title.size() >= 1 && data.title.size() <= 150 &&
+        isValidOptionalUrl(data.posterUrl) &&
+        isValidOptionalUrl(data.bannerUrl) &&
+        data.description is string && data.description.size() <= 1500 &&
+        data.genre is string && data.genre.size() >= 1 && data.genre.size() <= 80 &&
+        data.releaseYear is int && data.releaseYear >= 1900 && data.releaseYear <= 2100 &&
+        data.rating is string && data.rating.size() >= 1 && data.rating.size() <= 20 &&
+        data.durationMinutes is int && data.durationMinutes >= 1 && data.durationMinutes <= 1000 &&
+        isValidStreamUrl(data.streamUrl) &&
+        isValidOptionalUrl(data.trailerUrl) &&
+        data.featured is bool &&
+        data.status in ['active', 'inactive'] &&
+        data.createdAt is timestamp &&
+        data.updatedAt is timestamp;
+    }
+
+    function isValidSeries(data) {
+      return data.keys().hasAll(['title', 'posterUrl', 'bannerUrl', 'description', 'genre', 'releaseYear', 'rating', 'featured', 'status', 'createdAt', 'updatedAt']) &&
+        data.keys().hasOnly(['title', 'posterUrl', 'bannerUrl', 'description', 'genre', 'releaseYear', 'rating', 'featured', 'status', 'createdAt', 'updatedAt']) &&
+        data.title is string && data.title.size() >= 1 && data.title.size() <= 150 &&
+        isValidOptionalUrl(data.posterUrl) &&
+        isValidOptionalUrl(data.bannerUrl) &&
+        data.description is string && data.description.size() <= 1500 &&
+        data.genre is string && data.genre.size() >= 1 && data.genre.size() <= 80 &&
+        data.releaseYear is int && data.releaseYear >= 1900 && data.releaseYear <= 2100 &&
+        data.rating is string && data.rating.size() >= 1 && data.rating.size() <= 20 &&
+        data.featured is bool &&
+        data.status in ['active', 'inactive'] &&
+        data.createdAt is timestamp &&
+        data.updatedAt is timestamp;
+    }
+
+    function isValidSeason(data, seriesId) {
+      return data.keys().hasAll(['seriesId', 'seasonNumber', 'title', 'createdAt']) &&
+        data.keys().hasOnly(['seriesId', 'seasonNumber', 'title', 'createdAt']) &&
+        data.seriesId == seriesId &&
+        data.seasonNumber is int && data.seasonNumber >= 1 && data.seasonNumber <= 100 &&
+        data.title is string && data.title.size() >= 1 && data.title.size() <= 120 &&
+        data.createdAt is timestamp;
+    }
+
+    function isValidEpisode(data, seriesId, seasonId) {
+      return data.keys().hasAll(['seriesId', 'seasonId', 'episodeNumber', 'title', 'description', 'durationMinutes', 'streamUrl', 'status', 'createdAt', 'updatedAt']) &&
+        data.keys().hasOnly(['seriesId', 'seasonId', 'episodeNumber', 'title', 'description', 'durationMinutes', 'streamUrl', 'status', 'createdAt', 'updatedAt']) &&
+        data.seriesId == seriesId &&
+        data.seasonId == seasonId &&
+        data.episodeNumber is int && data.episodeNumber >= 1 && data.episodeNumber <= 5000 &&
+        data.title is string && data.title.size() >= 1 && data.title.size() <= 150 &&
+        data.description is string && data.description.size() <= 1500 &&
+        data.durationMinutes is int && data.durationMinutes >= 1 && data.durationMinutes <= 600 &&
+        isValidStreamUrl(data.streamUrl) &&
+        data.status in ['active', 'inactive'] &&
+        data.createdAt is timestamp &&
+        data.updatedAt is timestamp;
+    }
+
+    function isValidFavorite(data, userId) {
+      return data.keys().hasAll(['userId', 'itemType', 'itemId', 'createdAt']) &&
+        data.keys().hasOnly(['userId', 'itemType', 'itemId', 'createdAt']) &&
+        data.userId == userId &&
+        data.itemType in ['channel', 'movie', 'series'] &&
+        isValidId(data.itemId) &&
+        data.createdAt is timestamp;
+    }
+
+    function isValidWatchHistory(data, userId) {
+      return data.keys().hasAll(['userId', 'itemType', 'itemId', 'title', 'subtitle', 'posterUrl', 'streamUrl', 'seriesId', 'seasonId', 'episodeNumber', 'progressSeconds', 'durationSeconds', 'completed', 'updatedAt']) &&
+        data.keys().hasOnly(['userId', 'itemType', 'itemId', 'title', 'subtitle', 'posterUrl', 'streamUrl', 'seriesId', 'seasonId', 'episodeNumber', 'progressSeconds', 'durationSeconds', 'completed', 'updatedAt']) &&
+        data.userId == userId &&
+        data.itemType in ['channel', 'movie', 'episode'] &&
+        isValidId(data.itemId) &&
+        data.title is string && data.title.size() <= 160 &&
+        data.subtitle is string && data.subtitle.size() <= 200 &&
+        isValidOptionalUrl(data.posterUrl) &&
+        isValidStreamUrl(data.streamUrl) &&
+        data.seriesId is string && data.seriesId.size() <= 128 &&
+        data.seasonId is string && data.seasonId.size() <= 128 &&
+        data.episodeNumber is int && data.episodeNumber >= 0 && data.episodeNumber <= 5000 &&
+        data.progressSeconds is int && data.progressSeconds >= 0 && data.progressSeconds <= 86400 &&
+        data.durationSeconds is int && data.durationSeconds >= 0 && data.durationSeconds <= 86400 &&
+        data.completed is bool &&
+        data.updatedAt is timestamp;
+    }
+
+    function isValidUserSession(data, userId) {
+      return data.keys().hasAll(['userId', 'subscriberId', 'deviceId', 'deviceName', 'active', 'createdAt', 'expiresAt', 'lastSeenAt']) &&
+        data.keys().hasOnly(['userId', 'subscriberId', 'deviceId', 'deviceName', 'active', 'createdAt', 'expiresAt', 'lastSeenAt']) &&
+        data.userId == userId &&
+        isValidId(data.subscriberId) &&
+        data.deviceId is string && data.deviceId.size() >= 1 && data.deviceId.size() <= 80 &&
+        data.deviceName is string && data.deviceName.size() >= 1 && data.deviceName.size() <= 80 &&
+        data.active is bool &&
+        data.createdAt is timestamp &&
+        data.expiresAt is string && data.expiresAt.size() >= 10 && data.expiresAt.size() <= 40 &&
+        data.lastSeenAt is timestamp;
+    }
+
+    function isValidActivityLog(data) {
+      return data.keys().hasAll(['actorType', 'actorUid', 'actorLabel', 'action', 'target', 'details', 'createdAt']) &&
+        data.keys().hasOnly(['actorType', 'actorUid', 'actorLabel', 'action', 'target', 'details', 'createdAt']) &&
+        data.actorType in ['admin', 'user', 'system'] &&
+        data.actorUid is string && data.actorUid.size() <= 128 &&
+        data.actorLabel is string && data.actorLabel.size() >= 1 && data.actorLabel.size() <= 80 &&
+        data.action is string && data.action.size() >= 1 && data.action.size() <= 64 &&
+        data.target is string && data.target.size() <= 150 &&
+        data.details is string && data.details.size() <= 300 &&
+        data.createdAt is timestamp;
+    }
+
+    // ==================== CONNECTION PROBE ====================
+    match /test/connection {
+      allow get: if true;
+      allow list, write: if false;
+    }
+
+    // ==================== ADMIN COLLECTIONS ====================
+    match /admins/{adminUid} {
+      allow get: if isValidId(adminUid) && (isOwner(adminUid) || isAdmin());
+      allow list: if isAdmin();
+      allow create: if isValidId(adminUid) && isAdmin() &&
+        isValidAdminMember(incoming()) &&
+        incoming().uid == adminUid &&
+        incoming().createdAt == request.time;
+      allow update: if false;
+      allow delete: if isValidId(adminUid) && isAdmin();
+    }
+
+    match /admin_config/{configId} {
+      allow get: if isValidId(configId) && isAdmin();
+      allow list: if isAdmin();
+      allow create: if isValidId(configId) && isAdmin() &&
+        isValidAdminConfig(incoming()) &&
+        incoming().updatedAt == request.time;
+      allow update: if isValidId(configId) && isAdmin() &&
+        isValidAdminConfig(incoming()) &&
+        incoming().diff(existing()).affectedKeys().hasOnly(['adminUsername', 'adminPasswordHash', 'updatedAt']) &&
+        incoming().updatedAt == request.time;
+      allow delete: if false;
+    }
+
+    match /app_meta/{metaId} {
+      allow get: if isValidId(metaId) && isAdmin();
+      allow list: if isAdmin();
+      allow create, update: if isValidId(metaId) && isAdmin() &&
+        isValidAppMeta(incoming()) &&
+        incoming().seededAt == request.time;
+      allow delete: if false;
+    }
+
+    // ==================== SUBSCRIBERS & CLAIMS ====================
+    match /subscribers/{subscriberId} {
+      allow get: if isValidId(subscriberId) && (
+        isAdmin() ||
+        (isVerifiedUser() && existing().claimedUid == request.auth.uid)
+      );
+      allow list: if isAdmin() || (isVerifiedUser() && existing().claimedUid == request.auth.uid);
+      allow create: if isValidId(subscriberId) && isAdmin() &&
+        isValidSubscriber(incoming()) &&
+        incoming().createdAt == request.time &&
+        incoming().updatedAt == request.time;
+      allow update: if isValidId(subscriberId) && isValidSubscriber(incoming()) && (
+        (isAdmin() &&
+          incoming().createdAt == existing().createdAt &&
+          incoming().updatedAt == request.time &&
+          incoming().diff(existing()).affectedKeys().hasOnly(['name', 'username', 'expiresAt', 'status', 'deviceLimit', 'notes', 'claimedUid', 'updatedAt'])
+        ) ||
+        (isVerifiedUser() &&
+          existing().claimedUid == '' &&
+          existing().status == 'active' &&
+          incoming().claimedUid == request.auth.uid &&
+          incoming().createdAt == existing().createdAt &&
+          incoming().updatedAt == request.time &&
+          incoming().diff(existing()).affectedKeys().hasOnly(['claimedUid', 'updatedAt']) &&
+          getAfter(/databases/$(database)/documents/access_claims/$(existing().username)).data.claimedUid == request.auth.uid &&
+          getAfter(/databases/$(database)/documents/active_subscribers/$(request.auth.uid)).data.subscriberId == subscriberId
+        )
+      );
+      allow delete: if isValidId(subscriberId) && isAdmin();
+    }
+
+    match /access_claims/{claimId} {
+      allow get: if isValidId(claimId) && (
+        isAdmin() ||
+        (isVerifiedUser() && (existing().claimedUid == request.auth.uid || existing().claimedUid == ''))
+      );
+      allow list: if isAdmin();
+      allow create: if isValidId(claimId) && isAdmin() &&
+        isValidAccessClaim(incoming()) &&
+        incoming().username == claimId &&
+        exists(/databases/$(database)/documents/subscribers/$(incoming().subscriberId)) &&
+        incoming().createdAt == request.time &&
+        incoming().updatedAt == request.time;
+      allow update: if isValidId(claimId) && isValidAccessClaim(incoming()) && (
+        (isAdmin() &&
+          incoming().subscriberId == existing().subscriberId &&
+          incoming().createdAt == existing().createdAt &&
+          incoming().updatedAt == request.time &&
+          incoming().diff(existing()).affectedKeys().hasOnly(['username', 'passwordHash', 'claimedUid', 'status', 'updatedAt'])
+        ) ||
+        (isVerifiedUser() &&
+          existing().claimedUid == '' &&
+          existing().status == 'active' &&
+          incoming().claimedUid == request.auth.uid &&
+          incoming().subscriberId == existing().subscriberId &&
+          incoming().username == existing().username &&
+          incoming().passwordHash == existing().passwordHash &&
+          incoming().status == existing().status &&
+          incoming().createdAt == existing().createdAt &&
+          incoming().updatedAt == request.time &&
+          incoming().diff(existing()).affectedKeys().hasOnly(['claimedUid', 'updatedAt']) &&
+          getAfter(/databases/$(database)/documents/subscribers/$(existing().subscriberId)).data.claimedUid == request.auth.uid &&
+          getAfter(/databases/$(database)/documents/active_subscribers/$(request.auth.uid)).data.subscriberId == existing().subscriberId
+        )
+      );
+      allow delete: if isValidId(claimId) && isAdmin();
+    }
+
+    match /active_subscribers/{userUid} {
+      allow get: if isValidId(userUid) && (isAdmin() || isOwner(userUid));
+      allow list: if isAdmin();
+      allow create: if isValidId(userUid) && isValidActiveSubscriber(incoming()) &&
+        incoming().userId == userUid &&
+        incoming().updatedAt == request.time && (
+        isAdmin() ||
+        (isOwner(userUid) &&
+          incoming().status == 'active' &&
+          getAfter(/databases/$(database)/documents/subscribers/$(incoming().subscriberId)).data.claimedUid == userUid &&
+          getAfter(/databases/$(database)/documents/subscribers/$(incoming().subscriberId)).data.status == 'active' &&
+          getAfter(/databases/$(database)/documents/access_claims/$(incoming().username)).data.claimedUid == userUid
+        )
+      );
+      allow update: if isValidId(userUid) && isValidActiveSubscriber(incoming()) &&
+        incoming().userId == existing().userId &&
+        incoming().updatedAt == request.time && (
+        (isAdmin() &&
+          incoming().diff(existing()).affectedKeys().hasOnly(['subscriberId', 'username', 'status', 'expiresAt', 'deviceLimit', 'updatedAt'])
+        ) ||
+        (isOwner(userUid) &&
+          incoming().status == get(/databases/$(database)/documents/subscribers/$(existing().subscriberId)).data.status &&
+          incoming().expiresAt == get(/databases/$(database)/documents/subscribers/$(existing().subscriberId)).data.expiresAt &&
+          incoming().deviceLimit == get(/databases/$(database)/documents/subscribers/$(existing().subscriberId)).data.deviceLimit &&
+          incoming().diff(existing()).affectedKeys().hasOnly(['status', 'expiresAt', 'deviceLimit', 'updatedAt'])
+        )
+      );
+      allow delete: if isValidId(userUid) && isAdmin();
+    }
+
+    // ==================== CATALOG (CHANNELS, MOVIES, SERIES) ====================
+    match /channels/{channelId} {
+      allow get: if isValidId(channelId) && (isAdmin() || (isActiveSubscriber() && existing().status == 'active'));
+      allow list: if isAdmin() || (isActiveSubscriber() && existing().status == 'active');
+      allow create: if isValidId(channelId) && isAdmin() &&
+        isValidChannel(incoming()) &&
+        incoming().createdAt == request.time &&
+        incoming().updatedAt == request.time;
+      allow update: if isValidId(channelId) && isAdmin() &&
+        isValidChannel(incoming()) &&
+        incoming().createdAt == existing().createdAt &&
+        incoming().updatedAt == request.time &&
+        incoming().diff(existing()).affectedKeys().hasOnly(['name', 'logoUrl', 'streamUrl', 'category', 'description', 'status', 'sortOrder', 'updatedAt']);
+      allow delete: if isValidId(channelId) && isAdmin();
+    }
+
+    match /movies/{movieId} {
+      allow get: if isValidId(movieId) && (isAdmin() || (isActiveSubscriber() && existing().status == 'active'));
+      allow list: if isAdmin() || (isActiveSubscriber() && existing().status == 'active');
+      allow create: if isValidId(movieId) && isAdmin() &&
+        isValidMovie(incoming()) &&
+        incoming().createdAt == request.time &&
+        incoming().updatedAt == request.time;
+      allow update: if isValidId(movieId) && isAdmin() &&
+        isValidMovie(incoming()) &&
+        incoming().createdAt == existing().createdAt &&
+        incoming().updatedAt == request.time &&
+        incoming().diff(existing()).affectedKeys().hasOnly(['title', 'posterUrl', 'bannerUrl', 'description', 'genre', 'releaseYear', 'rating', 'durationMinutes', 'streamUrl', 'trailerUrl', 'featured', 'status', 'updatedAt']);
+      allow delete: if isValidId(movieId) && isAdmin();
+    }
+
+    match /series/{seriesId} {
+      allow get: if isValidId(seriesId) && (isAdmin() || (isActiveSubscriber() && existing().status == 'active'));
+      allow list: if isAdmin() || (isActiveSubscriber() && existing().status == 'active');
+      allow create: if isValidId(seriesId) && isAdmin() &&
+        isValidSeries(incoming()) &&
+        incoming().createdAt == request.time &&
+        incoming().updatedAt == request.time;
+      allow update: if isValidId(seriesId) && isAdmin() &&
+        isValidSeries(incoming()) &&
+        incoming().createdAt == existing().createdAt &&
+        incoming().updatedAt == request.time &&
+        incoming().diff(existing()).affectedKeys().hasOnly(['title', 'posterUrl', 'bannerUrl', 'description', 'genre', 'releaseYear', 'rating', 'featured', 'status', 'updatedAt']);
+      allow delete: if isValidId(seriesId) && isAdmin();
+
+      match /seasons/{seasonId} {
+        allow get: if isValidId(seriesId) && isValidId(seasonId) && (
+          isAdmin() ||
+          (isActiveSubscriber() &&
+            exists(/databases/$(database)/documents/series/$(seriesId)) &&
+            get(/databases/$(database)/documents/series/$(seriesId)).data.status == 'active')
+        );
+        allow list: if isValidId(seriesId) && (
+          isAdmin() ||
+          (isActiveSubscriber() &&
+            exists(/databases/$(database)/documents/series/$(seriesId)) &&
+            get(/databases/$(database)/documents/series/$(seriesId)).data.status == 'active')
+        );
+        allow create: if isValidId(seriesId) && isValidId(seasonId) && isAdmin() &&
+          exists(/databases/$(database)/documents/series/$(seriesId)) &&
+          isValidSeason(incoming(), seriesId) &&
+          incoming().createdAt == request.time;
+        allow update: if isValidId(seriesId) && isValidId(seasonId) && isAdmin() &&
+          isValidSeason(incoming(), seriesId) &&
+          incoming().seriesId == existing().seriesId &&
+          incoming().createdAt == existing().createdAt &&
+          incoming().diff(existing()).affectedKeys().hasOnly(['seasonNumber', 'title']);
+        allow delete: if isValidId(seriesId) && isValidId(seasonId) && isAdmin();
+
+        match /episodes/{episodeId} {
+          allow get: if isValidId(seriesId) && isValidId(seasonId) && isValidId(episodeId) && (
+            isAdmin() ||
+            (isActiveSubscriber() &&
+              existing().status == 'active' &&
+              exists(/databases/$(database)/documents/series/$(seriesId)) &&
+              get(/databases/$(database)/documents/series/$(seriesId)).data.status == 'active')
+          );
+          allow list: if isValidId(seriesId) && isValidId(seasonId) && (
+            isAdmin() ||
+            (isActiveSubscriber() &&
+              existing().status == 'active' &&
+              exists(/databases/$(database)/documents/series/$(seriesId)) &&
+              get(/databases/$(database)/documents/series/$(seriesId)).data.status == 'active')
+          );
+          allow create: if isValidId(seriesId) && isValidId(seasonId) && isValidId(episodeId) && isAdmin() &&
+            exists(/databases/$(database)/documents/series/$(seriesId)/seasons/$(seasonId)) &&
+            isValidEpisode(incoming(), seriesId, seasonId) &&
+            incoming().createdAt == request.time &&
+            incoming().updatedAt == request.time;
+          allow update: if isValidId(seriesId) && isValidId(seasonId) && isValidId(episodeId) && isAdmin() &&
+            isValidEpisode(incoming(), seriesId, seasonId) &&
+            incoming().seriesId == existing().seriesId &&
+            incoming().seasonId == existing().seasonId &&
+            incoming().createdAt == existing().createdAt &&
+            incoming().updatedAt == request.time &&
+            incoming().diff(existing()).affectedKeys().hasOnly(['episodeNumber', 'title', 'description', 'durationMinutes', 'streamUrl', 'status', 'updatedAt']);
+          allow delete: if isValidId(seriesId) && isValidId(seasonId) && isValidId(episodeId) && isAdmin();
+        }
+      }
+    }
+
+    // ==================== USER PRIVATE DATA (FAVORITES, HISTORY, SESSIONS) ====================
+    match /users/{userId}/favorites/{favoriteId} {
+      allow get: if isValidId(userId) && isValidId(favoriteId) && (isAdmin() || isOwner(userId));
+      allow list: if isValidId(userId) && (isAdmin() || (isOwner(userId) && existing().userId == request.auth.uid));
+      allow create: if isValidId(userId) && isValidId(favoriteId) && isOwner(userId) &&
+        isValidFavorite(incoming(), userId) &&
+        incoming().createdAt == request.time;
+      allow update: if false;
+      allow delete: if isValidId(userId) && isValidId(favoriteId) && (isAdmin() || isOwner(userId));
+    }
+
+    match /users/{userId}/watch_history/{historyId} {
+      allow get: if isValidId(userId) && isValidId(historyId) && (isAdmin() || isOwner(userId));
+      allow list: if isValidId(userId) && (isAdmin() || (isOwner(userId) && existing().userId == request.auth.uid));
+      allow create: if isValidId(userId) && isValidId(historyId) && isOwner(userId) &&
+        isValidWatchHistory(incoming(), userId) &&
+        incoming().updatedAt == request.time;
+      allow update: if isValidId(userId) && isValidId(historyId) && isOwner(userId) &&
+        isValidWatchHistory(incoming(), userId) &&
+        incoming().userId == existing().userId &&
+        incoming().itemType == existing().itemType &&
+        incoming().itemId == existing().itemId &&
+        incoming().updatedAt == request.time &&
+        incoming().diff(existing()).affectedKeys().hasOnly(['title', 'subtitle', 'posterUrl', 'streamUrl', 'seriesId', 'seasonId', 'episodeNumber', 'progressSeconds', 'durationSeconds', 'completed', 'updatedAt']);
+      allow delete: if isValidId(userId) && isValidId(historyId) && (isAdmin() || isOwner(userId));
+    }
+
+    match /users/{userId}/sessions/{sessionId} {
+      allow get: if isValidId(userId) && isValidId(sessionId) && (isAdmin() || isOwner(userId));
+      allow list: if isValidId(userId) && (isAdmin() || (isOwner(userId) && existing().userId == request.auth.uid));
+      allow create: if isValidId(userId) && isValidId(sessionId) && (isAdmin() || isOwner(userId)) &&
+        isValidUserSession(incoming(), userId) &&
+        incoming().createdAt == request.time &&
+        incoming().lastSeenAt == request.time;
+      allow update: if isValidId(userId) && isValidId(sessionId) && isValidUserSession(incoming(), userId) &&
+        incoming().userId == existing().userId &&
+        incoming().subscriberId == existing().subscriberId &&
+        incoming().deviceId == existing().deviceId &&
+        incoming().createdAt == existing().createdAt &&
+        incoming().lastSeenAt == request.time && (
+        (isAdmin() &&
+          incoming().diff(existing()).affectedKeys().hasOnly(['deviceName', 'active', 'expiresAt', 'lastSeenAt'])
+        ) ||
+        (isOwner(userId) &&
+          incoming().diff(existing()).affectedKeys().hasOnly(['deviceName', 'active', 'expiresAt', 'lastSeenAt'])
+        )
+      );
+      allow delete: if isValidId(userId) && isValidId(sessionId) && (isAdmin() || isOwner(userId));
+    }
+
+    // ==================== IMMUTABLE ACTIVITY LOGS ====================
+    match /activity_logs/{logId} {
+      allow get: if isValidId(logId) && isAdmin();
+      allow list: if isAdmin();
+      allow create: if isValidId(logId) && isValidActivityLog(incoming()) &&
+        incoming().createdAt == request.time && (
+        isAdmin() ||
+        (isVerifiedUser() &&
+          incoming().actorType == 'user' &&
+          incoming().actorUid == request.auth.uid)
+      );
+      allow update, delete: if false;
+    }
+  }
+}

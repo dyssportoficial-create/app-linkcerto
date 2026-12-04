@@ -1,7 +1,7 @@
 export type UserStatus = 'active' | 'blocked' | 'expired' | 'inactive';
 
 export interface SubscriberUser {
-  id: number;
+  id: string;
   name: string;
   username: string;
   created_at: string;
@@ -9,12 +9,13 @@ export interface SubscriberUser {
   status: UserStatus;
   device_limit: number;
   notes: string;
+  claimed_uid: string;
   updated_at: string;
   active_sessions?: number;
 }
 
 export interface Channel {
-  id: number;
+  id: string;
   name: string;
   logo_url: string;
   stream_url: string;
@@ -26,7 +27,7 @@ export interface Channel {
 }
 
 export interface Movie {
-  id: number;
+  id: string;
   title: string;
   poster_url: string;
   banner_url: string;
@@ -43,9 +44,9 @@ export interface Movie {
 }
 
 export interface Episode {
-  id: number;
-  series_id: number;
-  season_id: number;
+  id: string;
+  series_id: string;
+  season_id: string;
   episode_number: number;
   title: string;
   description: string;
@@ -55,15 +56,15 @@ export interface Episode {
 }
 
 export interface Season {
-  id: number;
-  series_id: number;
+  id: string;
+  series_id: string;
   season_number: number;
   title: string;
   episodes: Episode[];
 }
 
 export interface Series {
-  id: number;
+  id: string;
   title: string;
   poster_url: string;
   banner_url: string;
@@ -78,16 +79,16 @@ export interface Series {
 }
 
 export interface FavoriteItem {
-  id: number;
+  id: string;
   item_type: 'channel' | 'movie' | 'series';
-  item_id: number;
+  item_id: string;
   created_at: string;
 }
 
 export interface WatchHistoryItem {
-  id: number;
+  id: string;
   item_type: 'channel' | 'movie' | 'episode';
-  item_id: number;
+  item_id: string;
   progress_seconds: number;
   duration_seconds: number;
   completed: boolean;
@@ -96,13 +97,13 @@ export interface WatchHistoryItem {
   subtitle?: string;
   poster_url?: string;
   stream_url?: string;
-  series_id?: number;
-  season_id?: number;
+  series_id?: string;
+  season_id?: string;
   episode_number?: number;
 }
 
 export interface ActivityLog {
-  id: number;
+  id: string;
   actor_type: 'admin' | 'user' | 'system';
   actor_label: string;
   action: string;
@@ -129,6 +130,7 @@ export interface AdminDashboardStats {
 
 export interface PlaybackSessionPayload {
   token: string;
+  sessionId: string;
   user: SubscriberUser;
   deviceId: string;
 }

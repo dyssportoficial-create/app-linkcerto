@@ -9,7 +9,7 @@ interface MovieDetailModalProps {
   onClose: () => void;
   onPlay: (movie: Movie, resumeSeconds: number) => void;
   onPlayTrailer?: (movie: Movie) => void;
-  onToggleFavorite: (itemType: 'movie', itemId: number) => void;
+  onToggleFavorite: (itemType: 'movie', itemId: string) => void;
 }
 
 export const MovieDetailModal: React.FC<MovieDetailModalProps> = ({

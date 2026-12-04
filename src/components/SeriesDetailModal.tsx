@@ -8,7 +8,7 @@ interface SeriesDetailModalProps {
   history: WatchHistoryItem[];
   onClose: () => void;
   onPlayEpisode: (series: Series, episode: Episode, resumeSeconds: number) => void;
-  onToggleFavorite: (itemType: 'series', itemId: number) => void;
+  onToggleFavorite: (itemType: 'series', itemId: string) => void;
 }
 
 export const SeriesDetailModal: React.FC<SeriesDetailModalProps> = ({
@@ -20,7 +20,7 @@ export const SeriesDetailModal: React.FC<SeriesDetailModalProps> = ({
   onToggleFavorite,
 }) => {
   const seasons = series.seasons || [];
-  const [selectedSeasonId, setSelectedSeasonId] = useState<number>(seasons[0]?.id || 0);
+  const [selectedSeasonId, setSelectedSeasonId] = useState<string>(seasons[0]?.id || '');
   const [bannerErr, setBannerErr] = useState(false);
 
   useEffect(() => {
@@ -40,7 +40,7 @@ export const SeriesDetailModal: React.FC<SeriesDetailModalProps> = ({
   const activeSeason = seasons.find((s) => s.id === selectedSeasonId) || seasons[0];
   const heroImg = !bannerErr ? series.banner_url || series.poster_url : '';
 
-  const findResumeForEpisode = (epId: number): WatchHistoryItem | undefined =>
+  const findResumeForEpisode = (epId: string): WatchHistoryItem | undefined =>
     history.find((h) => h.item_type === 'episode' && h.item_id === epId);
 
   // Pick last watched episode or first episode of season 1

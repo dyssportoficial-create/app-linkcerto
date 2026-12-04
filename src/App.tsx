@@ -4,6 +4,7 @@ import { AdminLoginScreen } from './components/AdminLoginScreen';
 import { AdminPanel } from './components/AdminPanel';
 import { StreamingApp } from './components/StreamingApp';
 import { UserLoginScreen } from './components/UserLoginScreen';
+import { logoutSubscriberSession } from './lib/firestoreRepo';
 import type { PlaybackSessionPayload } from './types';
 
 type AppMode = 'user-login' | 'streaming' | 'admin-login' | 'admin-panel';
@@ -11,28 +12,19 @@ type AppMode = 'user-login' | 'streaming' | 'admin-login' | 'admin-panel';
 export default function App() {
   const [mode, setMode] = useState<AppMode>('user-login');
   const [subscriberSession, setSubscriberSession] = useState<PlaybackSessionPayload | null>(null);
-  const [adminToken, setAdminToken] = useState<string | null>(null);
+  const [adminSession, setAdminSession] = useState<{ adminUsername: string } | null>(null);
   const [sessionBanner, setSessionBanner] = useState<string | null>(null);
 
   const handleUserLogout = async () => {
     if (subscriberSession) {
-      fetch('/api/auth/logout', {
-        method: 'POST',
-        headers: { Authorization: `Bearer ${subscriberSession.token}` },
-      }).catch(() => {});
+      logoutSubscriberSession(subscriberSession.sessionId).catch(() => {});
     }
     setSubscriberSession(null);
     setMode('user-login');
   };
 
   const handleAdminLogout = async () => {
-    if (adminToken) {
-      fetch('/api/admin/auth/logout', {
-        method: 'POST',
-        headers: { Authorization: `Bearer ${adminToken}` },
-      }).catch(() => {});
-    }
-    setAdminToken(null);
+    setAdminSession(null);
     setMode('admin-login');
   };
 
@@ -50,10 +42,10 @@ export default function App() {
     );
   }
 
-  if (mode === 'admin-panel' && adminToken) {
+  if (mode === 'admin-panel' && adminSession) {
     return (
       <AdminPanel
-        token={adminToken}
+        adminUsername={adminSession.adminUsername}
         onLogout={handleAdminLogout}
         onGoToTvApp={() => setMode(subscriberSession ? 'streaming' : 'user-login')}
       />
@@ -63,8 +55,8 @@ export default function App() {
   if (mode === 'admin-login') {
     return (
       <AdminLoginScreen
-        onSuccess={(token) => {
-          setAdminToken(token);
+        onSuccess={(adminUsername) => {
+          setAdminSession({ adminUsername });
           setMode('admin-panel');
         }}
         onBackToApp={() => setMode(subscriberSession ? 'streaming' : 'user-login')}
@@ -95,7 +87,7 @@ export default function App() {
           setSubscriberSession(payload);
           setMode('streaming');
         }}
-        onOpenAdmin={() => setMode(adminToken ? 'admin-panel' : 'admin-login')}
+        onOpenAdmin={() => setMode(adminSession ? 'admin-panel' : 'admin-login')}
       />
     </>
   );

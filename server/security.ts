@@ -14,6 +14,31 @@ export function hashPassword(password: string): string {
 }
 
 export function verifyPassword(password: string, storedHash: string): boolean {
+  if (storedHash.startsWith('pbkdf2$')) {
+    const parts = storedHash.split('$');
+    if (parts.length !== 4) return false;
+    const iterations = Number(parts[1]);
+    const saltHex = parts[2];
+    const expectedHex = parts[3];
+    if (!Number.isInteger(iterations) || iterations < 10_000 || !saltHex || !expectedHex) {
+      return false;
+    }
+    try {
+      const derived = crypto.pbkdf2Sync(
+        password,
+        Buffer.from(saltHex, 'hex'),
+        iterations,
+        32,
+        'sha256'
+      );
+      const expected = Buffer.from(expectedHex, 'hex');
+      if (derived.length !== expected.length) return false;
+      return crypto.timingSafeEqual(derived, expected);
+    } catch {
+      return false;
+    }
+  }
+
   const parts = storedHash.split(':');
   if (parts.length !== 2) return false;
   const [salt, expectedHex] = parts;

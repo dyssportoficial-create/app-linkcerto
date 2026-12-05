@@ -15,6 +15,11 @@ import {
   writeBatch,
 } from 'firebase/firestore';
 import { auth, db, handleFirestoreError, OperationType } from '../firebase';
+import {
+  clientHashPassword,
+  clientVerifyPbkdf2Password,
+  isClientPbkdf2Hash,
+} from './clientCrypto';
 import type {
   ActivityLog,
   AdminDashboardStats,
@@ -122,23 +127,54 @@ async function parseApiJson<T extends Record<string, unknown>>(
 }
 
 export async function serverHashPassword(password: string): Promise<string> {
-  const headers = await getAuthHeader();
-  const res = await fetch('/api/crypto/hash-password', {
-    method: 'POST',
-    headers,
-    body: JSON.stringify({ password }),
-  });
-  const data = await parseApiJson<{ hash?: string; error?: string }>(
-    res,
-    'Erro ao proteger senha no servidor.'
-  );
-  if (!res.ok || !data.hash) {
-    throw new Error(data.error || 'Erro ao proteger senha no servidor.');
+  if (password.length < 4 || password.length > 128) {
+    throw new Error('A senha deve ter entre 4 e 128 caracteres.');
   }
-  return data.hash;
+
+  try {
+    const headers = await getAuthHeader();
+    const res = await fetch('/api/crypto/hash-password', {
+      method: 'POST',
+      headers,
+      body: JSON.stringify({ password }),
+    });
+    if (res.status === 404 || res.status === 405 || res.status >= 500) {
+      return await clientHashPassword(password);
+    }
+    const text = await res.text();
+    let data: { hash?: string; error?: string } = {};
+    try {
+      data = text ? (JSON.parse(text) as { hash?: string; error?: string }) : {};
+    } catch {
+      return await clientHashPassword(password);
+    }
+    if (res.ok && data.hash) {
+      return data.hash;
+    }
+    if (res.status >= 400 && res.status < 500 && data.error) {
+      throw new Error(data.error);
+    }
+  } catch (err) {
+    if (
+      err instanceof Error &&
+      (err.message.includes('Autenticação Google') ||
+        err.message.includes('caracteres') ||
+        err.message.includes('E-mail não verificado') ||
+        err.message.includes('Sessão Firebase'))
+    ) {
+      throw err;
+    }
+  }
+
+  return await clientHashPassword(password);
 }
 
 export async function serverVerifyPassword(password: string, hash: string): Promise<boolean> {
+  if (!password || !hash) return false;
+  if (isClientPbkdf2Hash(hash)) {
+    return await clientVerifyPbkdf2Password(password, hash);
+  }
+
   const headers = await getAuthHeader();
   const res = await fetch('/api/crypto/verify-password', {
     method: 'POST',
@@ -230,12 +266,26 @@ export async function fetchAdminEnvStatus(): Promise<{
   hasEnvUsername: boolean;
   hasEnvPasscode: boolean;
 }> {
-  const headers = await getAuthHeader();
-  const res = await fetch('/api/admin/auth/status', { headers });
-  if (!res.ok) {
+  try {
+    const headers = await getAuthHeader();
+    const res = await fetch('/api/admin/auth/status', { headers });
+    if (!res.ok) {
+      return { envConfigured: false, hasEnvUsername: false, hasEnvPasscode: false };
+    }
+    const text = await res.text();
+    const data = JSON.parse(text) as {
+      envConfigured?: boolean;
+      hasEnvUsername?: boolean;
+      hasEnvPasscode?: boolean;
+    };
+    return {
+      envConfigured: Boolean(data.envConfigured),
+      hasEnvUsername: Boolean(data.hasEnvUsername),
+      hasEnvPasscode: Boolean(data.hasEnvPasscode),
+    };
+  } catch {
     return { envConfigured: false, hasEnvUsername: false, hasEnvPasscode: false };
   }
-  return res.json();
 }
 
 export async function verifyAdminCredentials(
@@ -243,30 +293,76 @@ export async function verifyAdminCredentials(
   password: string,
   config: AdminSecurityConfig | null
 ): Promise<string> {
-  const headers = await getAuthHeader();
-  const res = await fetch('/api/admin/auth/verify', {
-    method: 'POST',
-    headers,
-    body: JSON.stringify({
-      username,
-      password,
-      storedUsername: config?.adminUsername || '',
-      storedPasswordHash: config?.adminPasswordHash || '',
-    }),
-  });
-  const data = await parseApiJson<{ adminUsername?: string; error?: string }>(
-    res,
-    'Credenciais administrativas inválidas.'
-  );
-  if (!res.ok) {
-    throw new Error(data.error || 'Credenciais administrativas inválidas.');
+  let adminUsername: string | null = null;
+  let shouldFallbackToFirestoreConfig = false;
+
+  try {
+    const headers = await getAuthHeader();
+    const res = await fetch('/api/admin/auth/verify', {
+      method: 'POST',
+      headers,
+      body: JSON.stringify({
+        username,
+        password,
+        storedUsername: config?.adminUsername || '',
+        storedPasswordHash: config?.adminPasswordHash || '',
+      }),
+    });
+
+    if (res.status === 404 || res.status === 405 || res.status >= 500) {
+      shouldFallbackToFirestoreConfig = true;
+    } else {
+      const text = await res.text();
+      let data: { adminUsername?: string; error?: string } = {};
+      try {
+        data = text ? (JSON.parse(text) as { adminUsername?: string; error?: string }) : {};
+      } catch {
+        shouldFallbackToFirestoreConfig = true;
+      }
+
+      if (!shouldFallbackToFirestoreConfig) {
+        if (!res.ok) {
+          throw new Error(data.error || 'Credenciais administrativas inválidas.');
+        }
+        adminUsername = String(data.adminUsername || normalizeAdminUsername(username));
+      }
+    }
+  } catch (err) {
+    if (
+      err instanceof Error &&
+      (err.message.includes('Credenciais') ||
+        err.message.includes('Acesso restrito') ||
+        err.message.includes('Informe o identificador') ||
+        err.message.includes('Autenticação Google') ||
+        err.message.includes('Conta Google'))
+    ) {
+      throw err;
+    }
+    shouldFallbackToFirestoreConfig = true;
   }
-  const adminUsername = String(data.adminUsername || normalizeAdminUsername(username));
+
+  if (shouldFallbackToFirestoreConfig) {
+    if (!config || !config.adminUsername || !config.adminPasswordHash) {
+      throw new Error('Configuração administrativa não encontrada no Firestore.');
+    }
+    const expectedUsername = normalizeAdminUsername(config.adminUsername);
+    const attemptedUsername = normalizeAdminUsername(username);
+    if (!attemptedUsername || attemptedUsername !== expectedUsername) {
+      throw new Error('Acesso restrito. Apenas o administrador autorizado pode acessar este painel.');
+    }
+    const valid = await serverVerifyPassword(password, config.adminPasswordHash);
+    if (!valid) {
+      throw new Error('Credenciais administrativas inválidas.');
+    }
+    adminUsername = expectedUsername;
+  }
+
+  const finalAdmin = adminUsername || normalizeAdminUsername(username);
   if (!config) {
     await seedInitialCatalogOnce().catch(() => false);
   }
-  await logFirestoreActivity('admin', adminUsername, 'ADMIN_LOGIN', 'Painel Admin', 'Acesso autenticado no Firestore');
-  return adminUsername;
+  await logFirestoreActivity('admin', finalAdmin, 'ADMIN_LOGIN', 'Painel Admin', 'Acesso autenticado no Firestore');
+  return finalAdmin;
 }
 
 // ==================== ONE-TIME DEMO CATALOG SEED (<= 10 DOCS) ====================

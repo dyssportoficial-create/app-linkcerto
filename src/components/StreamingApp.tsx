@@ -82,7 +82,7 @@ export const StreamingApp: React.FC<StreamingAppProps> = ({
   const fetchCatalog = useCallback(async () => {
     setLoading(true);
     try {
-      const data = await fetchSubscriberCatalog();
+      const data = await fetchSubscriberCatalog(session.user.id);
       setChannels(data.channels);
       setMovies(data.movies);
       setSeries(data.series);
@@ -98,7 +98,7 @@ export const StreamingApp: React.FC<StreamingAppProps> = ({
     } finally {
       setLoading(false);
     }
-  }, [onSessionExpired]);
+  }, [onSessionExpired, session.user.id]);
 
   const fetchAccount = useCallback(async () => {
     try {
@@ -261,6 +261,7 @@ export const StreamingApp: React.FC<StreamingAppProps> = ({
         if (!streamUrl) return;
 
         await saveUserWatchHistory({
+          subscriberId: session.user.id,
           itemType,
           itemId,
           title,
@@ -279,19 +280,19 @@ export const StreamingApp: React.FC<StreamingAppProps> = ({
         // Silent retry on next save
       }
     },
-    [channels, fetchCatalog, movies]
+    [channels, fetchCatalog, movies, session.user.id]
   );
 
   const handleToggleFavorite = useCallback(
     async (itemType: 'channel' | 'movie' | 'series', itemId: string) => {
       try {
-        await toggleUserFavorite(itemType, itemId);
+        await toggleUserFavorite(session.user.id, itemType, itemId);
         fetchCatalog();
       } catch {
         // Ignore
       }
     },
-    [fetchCatalog]
+    [fetchCatalog, session.user.id]
   );
 
   const isFavorited = useCallback(
@@ -1048,7 +1049,7 @@ export const StreamingApp: React.FC<StreamingAppProps> = ({
                             <button
                               type="button"
                               onClick={async () => {
-                                await revokeOwnUserDevice(s.id);
+                                await revokeOwnUserDevice(session.user.id, s.id);
                                 fetchAccount();
                               }}
                               className="rounded-lg bg-[#13294B] border border-[#23457A] px-3 py-1.5 text-xs font-medium text-slate-200 hover:border-[#F97316] shrink-0"

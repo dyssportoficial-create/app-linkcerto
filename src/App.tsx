@@ -17,7 +17,7 @@ export default function App() {
 
   const handleUserLogout = async () => {
     if (subscriberSession) {
-      logoutSubscriberSession(subscriberSession.sessionId).catch(() => {});
+      logoutSubscriberSession(subscriberSession.user.id, subscriberSession.sessionId).catch(() => {});
     }
     setSubscriberSession(null);
     setMode('user-login');

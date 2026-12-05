@@ -38,10 +38,10 @@ service cloud.firestore {
       );
     }
 
-    function isActiveSubscriber() {
-      return isVerifiedUser() &&
-        exists(/databases/$(database)/documents/active_subscribers/$(request.auth.uid)) &&
-        get(/databases/$(database)/documents/active_subscribers/$(request.auth.uid)).data.status == 'active';
+    function isValidActiveSubscriberId(subscriberId) {
+      return isValidId(subscriberId) &&
+        exists(/databases/$(database)/documents/subscribers/$(subscriberId)) &&
+        get(/databases/$(database)/documents/subscribers/$(subscriberId)).data.status == 'active';
     }
 
     function isValidOptionalUrl(val) {
@@ -293,37 +293,25 @@ service cloud.firestore {
     match /subscribers/{subscriberId} {
       allow get: if isValidId(subscriberId) && (
         isAdmin() ||
-        (isVerifiedUser() && existing().claimedUid == request.auth.uid)
+        existing().status in ['active', 'blocked', 'expired', 'inactive']
       );
-      allow list: if isAdmin() || (isVerifiedUser() && existing().claimedUid == request.auth.uid);
+      allow list: if isAdmin();
       allow create: if isValidId(subscriberId) && isAdmin() &&
         isValidSubscriber(incoming()) &&
         incoming().createdAt == request.time &&
         incoming().updatedAt == request.time;
-      allow update: if isValidId(subscriberId) && isValidSubscriber(incoming()) && (
-        (isAdmin() &&
-          incoming().createdAt == existing().createdAt &&
-          incoming().updatedAt == request.time &&
-          incoming().diff(existing()).affectedKeys().hasOnly(['name', 'username', 'expiresAt', 'status', 'deviceLimit', 'notes', 'claimedUid', 'updatedAt'])
-        ) ||
-        (isVerifiedUser() &&
-          existing().claimedUid == '' &&
-          existing().status == 'active' &&
-          incoming().claimedUid == request.auth.uid &&
-          incoming().createdAt == existing().createdAt &&
-          incoming().updatedAt == request.time &&
-          incoming().diff(existing()).affectedKeys().hasOnly(['claimedUid', 'updatedAt']) &&
-          getAfter(/databases/$(database)/documents/access_claims/$(existing().username)).data.claimedUid == request.auth.uid &&
-          getAfter(/databases/$(database)/documents/active_subscribers/$(request.auth.uid)).data.subscriberId == subscriberId
-        )
-      );
+      allow update: if isValidId(subscriberId) && isValidSubscriber(incoming()) &&
+        isAdmin() &&
+        incoming().createdAt == existing().createdAt &&
+        incoming().updatedAt == request.time &&
+        incoming().diff(existing()).affectedKeys().hasOnly(['name', 'username', 'expiresAt', 'status', 'deviceLimit', 'notes', 'claimedUid', 'updatedAt']);
       allow delete: if isValidId(subscriberId) && isAdmin();
     }
 
     match /access_claims/{claimId} {
       allow get: if isValidId(claimId) && (
         isAdmin() ||
-        (isVerifiedUser() && (existing().claimedUid == request.auth.uid || existing().claimedUid == ''))
+        existing().status in ['active', 'blocked', 'expired', 'inactive']
       );
       allow list: if isAdmin();
       allow create: if isValidId(claimId) && isAdmin() &&
@@ -332,28 +320,12 @@ service cloud.firestore {
         exists(/databases/$(database)/documents/subscribers/$(incoming().subscriberId)) &&
         incoming().createdAt == request.time &&
         incoming().updatedAt == request.time;
-      allow update: if isValidId(claimId) && isValidAccessClaim(incoming()) && (
-        (isAdmin() &&
-          incoming().subscriberId == existing().subscriberId &&
-          incoming().createdAt == existing().createdAt &&
-          incoming().updatedAt == request.time &&
-          incoming().diff(existing()).affectedKeys().hasOnly(['username', 'passwordHash', 'claimedUid', 'status', 'updatedAt'])
-        ) ||
-        (isVerifiedUser() &&
-          existing().claimedUid == '' &&
-          existing().status == 'active' &&
-          incoming().claimedUid == request.auth.uid &&
-          incoming().subscriberId == existing().subscriberId &&
-          incoming().username == existing().username &&
-          incoming().passwordHash == existing().passwordHash &&
-          incoming().status == existing().status &&
-          incoming().createdAt == existing().createdAt &&
-          incoming().updatedAt == request.time &&
-          incoming().diff(existing()).affectedKeys().hasOnly(['claimedUid', 'updatedAt']) &&
-          getAfter(/databases/$(database)/documents/subscribers/$(existing().subscriberId)).data.claimedUid == request.auth.uid &&
-          getAfter(/databases/$(database)/documents/active_subscribers/$(request.auth.uid)).data.subscriberId == existing().subscriberId
-        )
-      );
+      allow update: if isValidId(claimId) && isValidAccessClaim(incoming()) &&
+        isAdmin() &&
+        incoming().subscriberId == existing().subscriberId &&
+        incoming().createdAt == existing().createdAt &&
+        incoming().updatedAt == request.time &&
+        incoming().diff(existing()).affectedKeys().hasOnly(['username', 'passwordHash', 'claimedUid', 'status', 'updatedAt']);
       allow delete: if isValidId(claimId) && isAdmin();
     }
 
@@ -361,36 +333,21 @@ service cloud.firestore {
       allow get: if isValidId(userUid) && (isAdmin() || isOwner(userUid));
       allow list: if isAdmin();
       allow create: if isValidId(userUid) && isValidActiveSubscriber(incoming()) &&
+        isAdmin() &&
         incoming().userId == userUid &&
-        incoming().updatedAt == request.time && (
-        isAdmin() ||
-        (isOwner(userUid) &&
-          incoming().status == 'active' &&
-          getAfter(/databases/$(database)/documents/subscribers/$(incoming().subscriberId)).data.claimedUid == userUid &&
-          getAfter(/databases/$(database)/documents/subscribers/$(incoming().subscriberId)).data.status == 'active' &&
-          getAfter(/databases/$(database)/documents/access_claims/$(incoming().username)).data.claimedUid == userUid
-        )
-      );
+        incoming().updatedAt == request.time;
       allow update: if isValidId(userUid) && isValidActiveSubscriber(incoming()) &&
+        isAdmin() &&
         incoming().userId == existing().userId &&
-        incoming().updatedAt == request.time && (
-        (isAdmin() &&
-          incoming().diff(existing()).affectedKeys().hasOnly(['subscriberId', 'username', 'status', 'expiresAt', 'deviceLimit', 'updatedAt'])
-        ) ||
-        (isOwner(userUid) &&
-          incoming().status == get(/databases/$(database)/documents/subscribers/$(existing().subscriberId)).data.status &&
-          incoming().expiresAt == get(/databases/$(database)/documents/subscribers/$(existing().subscriberId)).data.expiresAt &&
-          incoming().deviceLimit == get(/databases/$(database)/documents/subscribers/$(existing().subscriberId)).data.deviceLimit &&
-          incoming().diff(existing()).affectedKeys().hasOnly(['status', 'expiresAt', 'deviceLimit', 'updatedAt'])
-        )
-      );
+        incoming().updatedAt == request.time &&
+        incoming().diff(existing()).affectedKeys().hasOnly(['subscriberId', 'username', 'status', 'expiresAt', 'deviceLimit', 'updatedAt']);
       allow delete: if isValidId(userUid) && isAdmin();
     }
 
     // ==================== CATALOG (CHANNELS, MOVIES, SERIES) ====================
     match /channels/{channelId} {
-      allow get: if isValidId(channelId) && (isAdmin() || (isActiveSubscriber() && existing().status == 'active'));
-      allow list: if isAdmin() || (isActiveSubscriber() && existing().status == 'active');
+      allow get: if isValidId(channelId) && (isAdmin() || existing().status == 'active');
+      allow list: if isAdmin() || existing().status == 'active';
       allow create: if isValidId(channelId) && isAdmin() &&
         isValidChannel(incoming()) &&
         incoming().createdAt == request.time &&
@@ -404,8 +361,8 @@ service cloud.firestore {
     }
 
     match /movies/{movieId} {
-      allow get: if isValidId(movieId) && (isAdmin() || (isActiveSubscriber() && existing().status == 'active'));
-      allow list: if isAdmin() || (isActiveSubscriber() && existing().status == 'active');
+      allow get: if isValidId(movieId) && (isAdmin() || existing().status == 'active');
+      allow list: if isAdmin() || existing().status == 'active';
       allow create: if isValidId(movieId) && isAdmin() &&
         isValidMovie(incoming()) &&
         incoming().createdAt == request.time &&
@@ -419,8 +376,8 @@ service cloud.firestore {
     }
 
     match /series/{seriesId} {
-      allow get: if isValidId(seriesId) && (isAdmin() || (isActiveSubscriber() && existing().status == 'active'));
-      allow list: if isAdmin() || (isActiveSubscriber() && existing().status == 'active');
+      allow get: if isValidId(seriesId) && (isAdmin() || existing().status == 'active');
+      allow list: if isAdmin() || existing().status == 'active';
       allow create: if isValidId(seriesId) && isAdmin() &&
         isValidSeries(incoming()) &&
         incoming().createdAt == request.time &&
@@ -435,14 +392,12 @@ service cloud.firestore {
       match /seasons/{seasonId} {
         allow get: if isValidId(seriesId) && isValidId(seasonId) && (
           isAdmin() ||
-          (isActiveSubscriber() &&
-            exists(/databases/$(database)/documents/series/$(seriesId)) &&
+          (exists(/databases/$(database)/documents/series/$(seriesId)) &&
             get(/databases/$(database)/documents/series/$(seriesId)).data.status == 'active')
         );
         allow list: if isValidId(seriesId) && (
           isAdmin() ||
-          (isActiveSubscriber() &&
-            exists(/databases/$(database)/documents/series/$(seriesId)) &&
+          (exists(/databases/$(database)/documents/series/$(seriesId)) &&
             get(/databases/$(database)/documents/series/$(seriesId)).data.status == 'active')
         );
         allow create: if isValidId(seriesId) && isValidId(seasonId) && isAdmin() &&
@@ -459,15 +414,13 @@ service cloud.firestore {
         match /episodes/{episodeId} {
           allow get: if isValidId(seriesId) && isValidId(seasonId) && isValidId(episodeId) && (
             isAdmin() ||
-            (isActiveSubscriber() &&
-              existing().status == 'active' &&
+            (existing().status == 'active' &&
               exists(/databases/$(database)/documents/series/$(seriesId)) &&
               get(/databases/$(database)/documents/series/$(seriesId)).data.status == 'active')
           );
           allow list: if isValidId(seriesId) && isValidId(seasonId) && (
             isAdmin() ||
-            (isActiveSubscriber() &&
-              existing().status == 'active' &&
+            (existing().status == 'active' &&
               exists(/databases/$(database)/documents/series/$(seriesId)) &&
               get(/databases/$(database)/documents/series/$(seriesId)).data.status == 'active')
           );
@@ -488,54 +441,50 @@ service cloud.firestore {
       }
     }
 
-    // ==================== USER PRIVATE DATA (FAVORITES, HISTORY, SESSIONS) ====================
+    // ==================== SUBSCRIBER DATA (FAVORITES, HISTORY, SESSIONS) ====================
     match /users/{userId}/favorites/{favoriteId} {
-      allow get: if isValidId(userId) && isValidId(favoriteId) && (isAdmin() || isOwner(userId));
-      allow list: if isValidId(userId) && (isAdmin() || (isOwner(userId) && existing().userId == request.auth.uid));
-      allow create: if isValidId(userId) && isValidId(favoriteId) && isOwner(userId) &&
+      allow get: if isValidId(userId) && isValidId(favoriteId) && (isAdmin() || isValidActiveSubscriberId(userId));
+      allow list: if isValidId(userId) && (isAdmin() || (isValidActiveSubscriberId(userId) && existing().userId == userId));
+      allow create: if isValidId(userId) && isValidId(favoriteId) && isValidActiveSubscriberId(userId) &&
         isValidFavorite(incoming(), userId) &&
         incoming().createdAt == request.time;
       allow update: if false;
-      allow delete: if isValidId(userId) && isValidId(favoriteId) && (isAdmin() || isOwner(userId));
+      allow delete: if isValidId(userId) && isValidId(favoriteId) && (isAdmin() || isValidActiveSubscriberId(userId));
     }
 
     match /users/{userId}/watch_history/{historyId} {
-      allow get: if isValidId(userId) && isValidId(historyId) && (isAdmin() || isOwner(userId));
-      allow list: if isValidId(userId) && (isAdmin() || (isOwner(userId) && existing().userId == request.auth.uid));
-      allow create: if isValidId(userId) && isValidId(historyId) && isOwner(userId) &&
+      allow get: if isValidId(userId) && isValidId(historyId) && (isAdmin() || isValidActiveSubscriberId(userId));
+      allow list: if isValidId(userId) && (isAdmin() || (isValidActiveSubscriberId(userId) && existing().userId == userId));
+      allow create: if isValidId(userId) && isValidId(historyId) && isValidActiveSubscriberId(userId) &&
         isValidWatchHistory(incoming(), userId) &&
         incoming().updatedAt == request.time;
-      allow update: if isValidId(userId) && isValidId(historyId) && isOwner(userId) &&
+      allow update: if isValidId(userId) && isValidId(historyId) && isValidActiveSubscriberId(userId) &&
         isValidWatchHistory(incoming(), userId) &&
         incoming().userId == existing().userId &&
         incoming().itemType == existing().itemType &&
         incoming().itemId == existing().itemId &&
         incoming().updatedAt == request.time &&
         incoming().diff(existing()).affectedKeys().hasOnly(['title', 'subtitle', 'posterUrl', 'streamUrl', 'seriesId', 'seasonId', 'episodeNumber', 'progressSeconds', 'durationSeconds', 'completed', 'updatedAt']);
-      allow delete: if isValidId(userId) && isValidId(historyId) && (isAdmin() || isOwner(userId));
+      allow delete: if isValidId(userId) && isValidId(historyId) && (isAdmin() || isValidActiveSubscriberId(userId));
     }
 
     match /users/{userId}/sessions/{sessionId} {
-      allow get: if isValidId(userId) && isValidId(sessionId) && (isAdmin() || isOwner(userId));
-      allow list: if isValidId(userId) && (isAdmin() || (isOwner(userId) && existing().userId == request.auth.uid));
-      allow create: if isValidId(userId) && isValidId(sessionId) && (isAdmin() || isOwner(userId)) &&
+      allow get: if isValidId(userId) && isValidId(sessionId) && (isAdmin() || isValidActiveSubscriberId(userId));
+      allow list: if isValidId(userId) && (isAdmin() || (isValidActiveSubscriberId(userId) && existing().userId == userId));
+      allow create: if isValidId(userId) && isValidId(sessionId) && (isAdmin() || isValidActiveSubscriberId(userId)) &&
         isValidUserSession(incoming(), userId) &&
+        incoming().subscriberId == userId &&
         incoming().createdAt == request.time &&
         incoming().lastSeenAt == request.time;
       allow update: if isValidId(userId) && isValidId(sessionId) && isValidUserSession(incoming(), userId) &&
+        (isAdmin() || isValidActiveSubscriberId(userId)) &&
         incoming().userId == existing().userId &&
         incoming().subscriberId == existing().subscriberId &&
         incoming().deviceId == existing().deviceId &&
         incoming().createdAt == existing().createdAt &&
-        incoming().lastSeenAt == request.time && (
-        (isAdmin() &&
-          incoming().diff(existing()).affectedKeys().hasOnly(['deviceName', 'active', 'expiresAt', 'lastSeenAt'])
-        ) ||
-        (isOwner(userId) &&
-          incoming().diff(existing()).affectedKeys().hasOnly(['deviceName', 'active', 'expiresAt', 'lastSeenAt'])
-        )
-      );
-      allow delete: if isValidId(userId) && isValidId(sessionId) && (isAdmin() || isOwner(userId));
+        incoming().lastSeenAt == request.time &&
+        incoming().diff(existing()).affectedKeys().hasOnly(['deviceName', 'active', 'expiresAt', 'lastSeenAt']);
+      allow delete: if isValidId(userId) && isValidId(sessionId) && (isAdmin() || isValidActiveSubscriberId(userId));
     }
 
     // ==================== IMMUTABLE ACTIVITY LOGS ====================
@@ -545,9 +494,7 @@ service cloud.firestore {
       allow create: if isValidId(logId) && isValidActivityLog(incoming()) &&
         incoming().createdAt == request.time && (
         isAdmin() ||
-        (isVerifiedUser() &&
-          incoming().actorType == 'user' &&
-          incoming().actorUid == request.auth.uid)
+        (incoming().actorType == 'user' && isValidActiveSubscriberId(incoming().actorUid))
       );
       allow update, delete: if false;
     }

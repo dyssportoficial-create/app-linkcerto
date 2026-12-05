@@ -284,7 +284,7 @@ export const AdminPanel: React.FC<AdminPanelProps> = ({
       showToast(
         'ok',
         action === 'reset_claim'
-          ? 'Vínculo Google liberado para novo dispositivo.'
+          ? 'Vínculo de acesso liberado para novo dispositivo.'
           : 'Ação de acesso aplicada.'
       );
       loadUsers();
@@ -817,7 +817,7 @@ export const AdminPanel: React.FC<AdminPanelProps> = ({
                                 {u.claimed_uid && (
                                   <button
                                     type="button"
-                                    title="Liberar vínculo Google"
+                                    title="Liberar vínculo de dispositivo"
                                     onClick={() => handleUserQuickAction(u, 'reset_claim')}
                                     className="rounded-md bg-[#13294B] border border-[#23457A] p-1.5 text-sky-300 hover:border-[#F97316]"
                                   >
@@ -1352,7 +1352,7 @@ export const AdminPanel: React.FC<AdminPanelProps> = ({
                   </div>
                   <ul className="space-y-2 text-xs text-slate-300 leading-relaxed">
                     <li>1. Crie o assinante em <strong>Usuários e Acesso</strong> definindo login, senha, validade e limite de telas no Firestore.</li>
-                    <li>2. Cada assinante conecta sua conta Google e valida o acesso e cada reprodução diretamente pelas regras de segurança do Firestore.</li>
+                    <li>2. Cada assinante entra diretamente com o usuário e a senha criados no painel, validando o acesso e cada reprodução nas regras do Firestore.</li>
                     <li>3. Se a conta vencer ou for bloqueada no painel, as regras do Firestore bloqueiam o catálogo e a reprodução imediatamente.</li>
                   </ul>
                 </div>

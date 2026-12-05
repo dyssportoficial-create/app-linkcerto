@@ -158,6 +158,12 @@ export async function serverVerifyPassword(password: string, hash: string): Prom
     return await clientVerifyPbkdf2Password(password, hash);
   }
 
+  // Assinantes autenticam apenas por usuário/senha sem Google Sign-In;
+  // sem sessão Google, valida scrypt diretamente no navegador.
+  if (!auth.currentUser) {
+    return await clientVerifyScryptPassword(password, hash);
+  }
+
   try {
     const headers = await getAuthHeader();
     const res = await fetch('/api/crypto/verify-password', {
@@ -201,9 +207,10 @@ export async function logFirestoreActivity(
   actorLabel: string,
   action: string,
   target = '',
-  details = ''
+  details = '',
+  explicitActorUid?: string
 ): Promise<void> {
-  const actorUid = auth.currentUser?.uid || '';
+  const actorUid = explicitActorUid || auth.currentUser?.uid || '';
   const path = 'activity_logs';
   try {
     const id = makeDocId('log');
@@ -507,10 +514,6 @@ export async function loginSubscriberWithFirestore(
   deviceId: string,
   deviceName: string
 ): Promise<PlaybackSessionPayload> {
-  const uid = auth.currentUser?.uid;
-  if (!uid) {
-    throw new Error('Conecte sua conta Google antes de entrar na TV.');
-  }
   const username = normalizeSubscriberUsername(rawUsername);
   if (username.length < 3 || !password) {
     throw new Error('Informe usuário e senha válidos.');
@@ -543,45 +546,12 @@ export async function loginSubscriberWithFirestore(
     throw new Error('Seu acesso expirou. Solicite a renovação ao administrador.');
   }
 
-  const existingClaimUid = String(claimData.claimedUid || '');
-  if (existingClaimUid && existingClaimUid !== uid) {
-    throw new Error(
-      'Este login de assinante já está vinculado a outra conta Google. Solicite ao administrador a liberação do vínculo.'
-    );
-  }
-
   const subscriberId = String(claimData.subscriberId || '');
+  if (!subscriberId) {
+    throw new Error('Assinatura não encontrada.');
+  }
   const nowIso = new Date().toISOString();
 
-  if (!existingClaimUid) {
-    // First-time claim: read subscriber first? Note: subscriber read requires claimedUid == uid unless admin.
-    // Atomic writeBatch updates access_claims + subscribers + active_subscribers simultaneously!
-    const batch = writeBatch(db);
-    batch.update(doc(db, 'access_claims', username), {
-      claimedUid: uid,
-      updatedAt: serverTimestamp(),
-    });
-    batch.update(doc(db, 'subscribers', subscriberId), {
-      claimedUid: uid,
-      updatedAt: serverTimestamp(),
-    });
-    batch.set(doc(db, 'active_subscribers', uid), {
-      userId: uid,
-      subscriberId,
-      username,
-      status: 'active',
-      expiresAt: new Date(Date.now() + 30 * 86400000).toISOString(),
-      deviceLimit: 2,
-      updatedAt: serverTimestamp(),
-    });
-    try {
-      await batch.commit();
-    } catch (err) {
-      handleFirestoreError(err, OperationType.WRITE, `access_claims/${username}`);
-    }
-  }
-
-  // Now claimedUid == uid, so we can safely read /subscribers/{subscriberId}
   let subUser: SubscriberUser;
   try {
     const subSnap = await getDoc(doc(db, 'subscribers', subscriberId));
@@ -601,40 +571,14 @@ export async function loginSubscriberWithFirestore(
     throw new Error('Seu acesso expirou. Solicite a renovação ao administrador.');
   }
 
-  // Sync active_subscribers/{uid} with exact subscriber status, expiresAt, deviceLimit
-  try {
-    const activeRef = doc(db, 'active_subscribers', uid);
-    const activeSnap = await getDoc(activeRef);
-    if (activeSnap.exists()) {
-      await updateDoc(activeRef, {
-        status: subUser.status,
-        expiresAt: subUser.expires_at,
-        deviceLimit: subUser.device_limit,
-        updatedAt: serverTimestamp(),
-      });
-    } else {
-      await setDoc(activeRef, {
-        userId: uid,
-        subscriberId: subUser.id,
-        username: subUser.username,
-        status: subUser.status,
-        expiresAt: subUser.expires_at,
-        deviceLimit: subUser.device_limit,
-        updatedAt: serverTimestamp(),
-      });
-    }
-  } catch (err) {
-    handleFirestoreError(err, OperationType.WRITE, `active_subscribers/${uid}`);
-  }
-
-  // Device limit & session management under /users/{uid}/sessions
-  const sessionsPath = `users/${uid}/sessions`;
+  // Gerenciamento de dispositivos sob /users/{subscriberId}/sessions
+  const sessionsPath = `users/${subUser.id}/sessions`;
   const cleanDeviceId = deviceId.replace(/[^a-zA-Z0-9_-]/g, '_').slice(0, 64) || 'web_client';
   const sessionDocId = `sess_${cleanDeviceId}`;
   try {
     const sessQ = query(
       collection(db, sessionsPath),
-      where('userId', '==', uid),
+      where('userId', '==', subUser.id),
       where('active', '==', true),
       limit(25)
     );
@@ -667,7 +611,7 @@ export async function loginSubscriberWithFirestore(
       } else {
         await deleteDoc(sessionRef);
         await setDoc(sessionRef, {
-          userId: uid,
+          userId: subUser.id,
           subscriberId: subUser.id,
           deviceId: cleanDeviceId,
           deviceName: safeDeviceName,
@@ -679,7 +623,7 @@ export async function loginSubscriberWithFirestore(
       }
     } else {
       await setDoc(sessionRef, {
-        userId: uid,
+        userId: subUser.id,
         subscriberId: subUser.id,
         deviceId: cleanDeviceId,
         deviceName: safeDeviceName,
@@ -694,22 +638,30 @@ export async function loginSubscriberWithFirestore(
     handleFirestoreError(err, OperationType.WRITE, sessionsPath);
   }
 
-  await logFirestoreActivity('user', subUser.username, 'USER_LOGIN', deviceName, 'Acesso liberado via Firestore');
-  const idToken = (await auth.currentUser?.getIdToken()) || '';
+  await logFirestoreActivity(
+    'user',
+    subUser.username,
+    'USER_LOGIN',
+    deviceName,
+    'Acesso liberado por usuário e senha',
+    subUser.id
+  );
 
   return {
-    token: idToken,
+    token: subUser.id,
     sessionId: sessionDocId,
     user: subUser,
     deviceId: cleanDeviceId,
   };
 }
 
-export async function logoutSubscriberSession(sessionId: string): Promise<void> {
-  const uid = auth.currentUser?.uid;
-  if (!uid || !sessionId) return;
+export async function logoutSubscriberSession(
+  subscriberId: string,
+  sessionId: string
+): Promise<void> {
+  if (!subscriberId || !sessionId) return;
   try {
-    await updateDoc(doc(db, 'users', uid, 'sessions', sessionId), {
+    await updateDoc(doc(db, 'users', subscriberId, 'sessions', sessionId), {
       active: false,
       lastSeenAt: serverTimestamp(),
     });
@@ -719,26 +671,41 @@ export async function logoutSubscriberSession(sessionId: string): Promise<void> 
 }
 
 // ==================== SUBSCRIBER CATALOG & PLAYBACK ====================
-export async function fetchSubscriberCatalog(): Promise<{
+export async function fetchSubscriberCatalog(subscriberId: string): Promise<{
   channels: Channel[];
   movies: Movie[];
   series: Series[];
   favorites: FavoriteItem[];
   history: WatchHistoryItem[];
 }> {
-  const uid = auth.currentUser?.uid;
-  if (!uid) throw new Error('Sessão expirada.');
+  if (!subscriberId) throw new Error('Sessão expirada.');
+
+  const subSnap = await getDoc(doc(db, 'subscribers', subscriberId));
+  if (!subSnap.exists()) {
+    throw new Error('Sessão expirada.');
+  }
+  const subData = subSnap.data();
+  const nowIso = new Date().toISOString();
+  if (String(subData.status || '') !== 'active' || String(subData.expiresAt || '') <= nowIso) {
+    throw new Error('Sessão expirada.');
+  }
 
   try {
     const [chSnap, mvSnap, serSnap, favSnap, histSnap] = await Promise.all([
       getDocs(query(collection(db, 'channels'), where('status', '==', 'active'), limit(100))),
       getDocs(query(collection(db, 'movies'), where('status', '==', 'active'), limit(100))),
       getDocs(query(collection(db, 'series'), where('status', '==', 'active'), limit(50))),
-      getDocs(query(collection(db, `users/${uid}/favorites`), where('userId', '==', uid), limit(100))),
       getDocs(
         query(
-          collection(db, `users/${uid}/watch_history`),
-          where('userId', '==', uid),
+          collection(db, `users/${subscriberId}/favorites`),
+          where('userId', '==', subscriberId),
+          limit(100)
+        )
+      ),
+      getDocs(
+        query(
+          collection(db, `users/${subscriberId}/watch_history`),
+          where('userId', '==', subscriberId),
           orderBy('updatedAt', 'desc'),
           limit(40)
         )
@@ -889,32 +856,33 @@ export async function authorizeFirestorePlayback(
   itemId: string,
   seriesContext?: { seriesId: string; seasonId: string; seriesTitle: string }
 ): Promise<{ authorized: boolean; streamUrl: string; title: string; subtitle: string }> {
-  const uid = auth.currentUser?.uid;
-  if (!uid) throw new Error('Sessão encerrada.');
+  if (!subscriberId || !sessionId) throw new Error('Sessão encerrada.');
 
   let subUser: SubscriberUser;
   try {
-    const [subSnap, sessSnap] = await Promise.all([
-      getDoc(doc(db, 'subscribers', subscriberId)),
-      getDoc(doc(db, 'users', uid, 'sessions', sessionId)),
-    ]);
+    const subSnap = await getDoc(doc(db, 'subscribers', subscriberId));
     if (!subSnap.exists()) {
       throw new Error('ASSINATURA_INVALIDA');
     }
     subUser = mapSubscriberDoc(subSnap.id, subSnap.data());
+
+    const nowIsoCheck = new Date().toISOString();
+    if (subUser.status !== 'active' || subUser.expires_at <= nowIsoCheck) {
+      throw new Error('ACESSO_BLOQUEADO_EXPIRADO');
+    }
+
+    const sessSnap = await getDoc(doc(db, 'users', subscriberId, 'sessions', sessionId));
     if (!sessSnap.exists() || sessSnap.data().active !== true) {
       throw new Error('SESSAO_REVOGADA');
     }
   } catch (err) {
+    if (err instanceof Error && err.message === 'ACESSO_BLOQUEADO_EXPIRADO') {
+      throw new Error('Seu acesso está bloqueado ou expirado.');
+    }
     if (err instanceof Error && (err.message === 'ASSINATURA_INVALIDA' || err.message === 'SESSAO_REVOGADA')) {
       throw new Error('Sua sessão foi encerrada pelo administrador.');
     }
     handleFirestoreError(err, OperationType.GET, `subscribers/${subscriberId}`);
-  }
-
-  const nowIso = new Date().toISOString();
-  if (subUser.status !== 'active' || subUser.expires_at <= nowIso) {
-    throw new Error('Seu acesso está bloqueado ou expirado.');
   }
 
   let title = '';
@@ -954,19 +922,19 @@ export async function authorizeFirestorePlayback(
     throw new Error('Conteúdo inválido.');
   }
 
-  await logFirestoreActivity('user', username, 'PLAY_AUTORIZADO', title, `${itemType}#${itemId}`);
+  await logFirestoreActivity('user', username, 'PLAY_AUTORIZADO', title, `${itemType}#${itemId}`, subscriberId);
   return { authorized: true, streamUrl, title, subtitle };
 }
 
 export async function toggleUserFavorite(
+  subscriberId: string,
   itemType: 'channel' | 'movie' | 'series',
   itemId: string
 ): Promise<boolean> {
-  const uid = auth.currentUser?.uid;
-  if (!uid) return false;
+  if (!subscriberId) return false;
   const favId = `${itemType}_${itemId}`;
-  const path = `users/${uid}/favorites/${favId}`;
-  const ref = doc(db, 'users', uid, 'favorites', favId);
+  const path = `users/${subscriberId}/favorites/${favId}`;
+  const ref = doc(db, 'users', subscriberId, 'favorites', favId);
   try {
     const snap = await getDoc(ref);
     if (snap.exists()) {
@@ -974,7 +942,7 @@ export async function toggleUserFavorite(
       return false;
     }
     await setDoc(ref, {
-      userId: uid,
+      userId: subscriberId,
       itemType,
       itemId,
       createdAt: serverTimestamp(),
@@ -986,6 +954,7 @@ export async function toggleUserFavorite(
 }
 
 export async function saveUserWatchHistory(params: {
+  subscriberId: string;
   itemType: 'channel' | 'movie' | 'episode';
   itemId: string;
   title: string;
@@ -999,11 +968,10 @@ export async function saveUserWatchHistory(params: {
   durationSeconds: number;
   completed: boolean;
 }): Promise<void> {
-  const uid = auth.currentUser?.uid;
-  if (!uid) return;
+  if (!params.subscriberId) return;
   const histId = `${params.itemType}_${params.itemId}`;
-  const path = `users/${uid}/watch_history/${histId}`;
-  const ref = doc(db, 'users', uid, 'watch_history', histId);
+  const path = `users/${params.subscriberId}/watch_history/${histId}`;
+  const ref = doc(db, 'users', params.subscriberId, 'watch_history', histId);
   try {
     const snap = await getDoc(ref);
     const safeProgress = Math.max(0, Math.min(86400, Math.floor(params.progressSeconds || 0)));
@@ -1025,7 +993,7 @@ export async function saveUserWatchHistory(params: {
       await updateDoc(ref, payload);
     } else {
       await setDoc(ref, {
-        userId: uid,
+        userId: params.subscriberId,
         itemType: params.itemType,
         itemId: params.itemId,
         ...payload,
@@ -1040,22 +1008,23 @@ export async function fetchUserAccountState(subscriberId: string): Promise<{
   user: SubscriberUser | null;
   sessions: UserSessionRow[];
 }> {
-  const uid = auth.currentUser?.uid;
-  if (!uid) return { user: null, sessions: [] };
+  if (!subscriberId) return { user: null, sessions: [] };
   const nowIso = new Date().toISOString();
   try {
-    const [subSnap, sessSnap] = await Promise.all([
-      getDoc(doc(db, 'subscribers', subscriberId)),
-      getDocs(
-        query(
-          collection(db, `users/${uid}/sessions`),
-          where('userId', '==', uid),
-          where('active', '==', true),
-          limit(25)
-        )
-      ),
-    ]);
+    const subSnap = await getDoc(doc(db, 'subscribers', subscriberId));
     const user = subSnap.exists() ? mapSubscriberDoc(subSnap.id, subSnap.data()) : null;
+    if (!user || user.status !== 'active') {
+      return { user, sessions: [] };
+    }
+
+    const sessSnap = await getDocs(
+      query(
+        collection(db, `users/${subscriberId}/sessions`),
+        where('userId', '==', subscriberId),
+        where('active', '==', true),
+        limit(25)
+      )
+    );
     const sessions: UserSessionRow[] = sessSnap.docs
       .map((d) => {
         const s = d.data();
@@ -1072,20 +1041,22 @@ export async function fetchUserAccountState(subscriberId: string): Promise<{
       .filter((s) => s.expires_at > nowIso);
     return { user, sessions };
   } catch (err) {
-    handleFirestoreError(err, OperationType.GET, `users/${uid}/sessions`);
+    handleFirestoreError(err, OperationType.GET, `users/${subscriberId}/sessions`);
   }
 }
 
-export async function revokeOwnUserDevice(sessionId: string): Promise<void> {
-  const uid = auth.currentUser?.uid;
-  if (!uid) return;
+export async function revokeOwnUserDevice(
+  subscriberId: string,
+  sessionId: string
+): Promise<void> {
+  if (!subscriberId || !sessionId) return;
   try {
-    await updateDoc(doc(db, 'users', uid, 'sessions', sessionId), {
+    await updateDoc(doc(db, 'users', subscriberId, 'sessions', sessionId), {
       active: false,
       lastSeenAt: serverTimestamp(),
     });
   } catch (err) {
-    handleFirestoreError(err, OperationType.UPDATE, `users/${uid}/sessions/${sessionId}`);
+    handleFirestoreError(err, OperationType.UPDATE, `users/${subscriberId}/sessions/${sessionId}`);
   }
 }
 
@@ -1370,10 +1341,13 @@ export async function adminUserQuickAction(
           updatedAt: serverTimestamp(),
         });
       }
+    }
 
-      if (action === 'block' || action === 'deactivate' || action === 'revoke_sessions' || action === 'reset_claim') {
+    if (action === 'block' || action === 'deactivate' || action === 'revoke_sessions' || action === 'reset_claim') {
+      const targetUids = Array.from(new Set([user.id, user.claimed_uid].filter(Boolean)));
+      for (const targetUid of targetUids) {
         const sessSnap = await getDocs(
-          query(collection(db, `users/${user.claimed_uid}/sessions`), limit(25))
+          query(collection(db, `users/${targetUid}/sessions`), limit(25))
         );
         for (const sDoc of sessSnap.docs) {
           if (sDoc.data().active === true) {

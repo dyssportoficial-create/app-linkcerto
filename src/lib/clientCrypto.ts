@@ -1,3 +1,5 @@
+import { scryptAsync } from '@noble/hashes/scrypt.js';
+
 const PBKDF2_ITERATIONS = 120_000;
 
 function bytesToHex(bytes: Uint8Array): string {
@@ -96,4 +98,39 @@ export async function clientVerifyPbkdf2Password(
 
   const actualHex = bytesToHex(new Uint8Array(derivedBits));
   return constantTimeEqualHex(actualHex, expectedHex.toLowerCase());
+}
+
+export async function clientVerifyScryptPassword(
+  password: string,
+  storedHash: string
+): Promise<boolean> {
+  const parts = storedHash.split(':');
+  if (parts.length !== 2) return false;
+  const [salt, expectedHex] = parts;
+  if (!salt || !expectedHex) return false;
+
+  try {
+    const encoder = new TextEncoder();
+    const derived = await scryptAsync(encoder.encode(password), encoder.encode(salt), {
+      N: 16384,
+      r: 8,
+      p: 1,
+      dkLen: 64,
+    });
+    const actualHex = bytesToHex(derived);
+    return constantTimeEqualHex(actualHex, expectedHex.toLowerCase());
+  } catch {
+    return false;
+  }
+}
+
+export async function clientVerifyAnyPassword(
+  password: string,
+  storedHash: string
+): Promise<boolean> {
+  if (!password || !storedHash) return false;
+  if (isClientPbkdf2Hash(storedHash)) {
+    return clientVerifyPbkdf2Password(password, storedHash);
+  }
+  return clientVerifyScryptPassword(password, storedHash);
 }

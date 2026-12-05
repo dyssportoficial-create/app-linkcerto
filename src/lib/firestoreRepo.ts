@@ -18,6 +18,7 @@ import { auth, db, handleFirestoreError, OperationType } from '../firebase';
 import {
   clientHashPassword,
   clientVerifyPbkdf2Password,
+  clientVerifyScryptPassword,
   isClientPbkdf2Hash,
 } from './clientCrypto';
 import type {
@@ -108,24 +109,6 @@ async function getAuthHeader(): Promise<{ Authorization: string; 'Content-Type':
   };
 }
 
-async function parseApiJson<T extends Record<string, unknown>>(
-  res: Response,
-  fallbackError: string
-): Promise<T> {
-  const text = await res.text();
-  if (!text) {
-    if (!res.ok) throw new Error(`${fallbackError} (HTTP ${res.status})`);
-    return {} as T;
-  }
-  try {
-    return JSON.parse(text) as T;
-  } catch {
-    throw new Error(
-      `A rota /api do servidor não retornou JSON válido (HTTP ${res.status}). Verifique o deploy das funções serverless na Vercel.`
-    );
-  }
-}
-
 export async function serverHashPassword(password: string): Promise<string> {
   if (password.length < 4 || password.length > 128) {
     throw new Error('A senha deve ter entre 4 e 128 caracteres.');
@@ -175,20 +158,42 @@ export async function serverVerifyPassword(password: string, hash: string): Prom
     return await clientVerifyPbkdf2Password(password, hash);
   }
 
-  const headers = await getAuthHeader();
-  const res = await fetch('/api/crypto/verify-password', {
-    method: 'POST',
-    headers,
-    body: JSON.stringify({ password, hash }),
-  });
-  const data = await parseApiJson<{ valid?: boolean; error?: string }>(
-    res,
-    'Erro ao verificar senha no servidor.'
-  );
-  if (!res.ok) {
-    throw new Error(data.error || 'Erro ao verificar senha no servidor.');
+  try {
+    const headers = await getAuthHeader();
+    const res = await fetch('/api/crypto/verify-password', {
+      method: 'POST',
+      headers,
+      body: JSON.stringify({ password, hash }),
+    });
+    if (res.status === 404 || res.status === 405 || res.status >= 500) {
+      return await clientVerifyScryptPassword(password, hash);
+    }
+    const text = await res.text();
+    let data: { valid?: boolean; error?: string } = {};
+    try {
+      data = text ? (JSON.parse(text) as { valid?: boolean; error?: string }) : {};
+    } catch {
+      return await clientVerifyScryptPassword(password, hash);
+    }
+    if (res.ok) {
+      return Boolean(data.valid);
+    }
+    if (res.status >= 400 && res.status < 500 && data.error) {
+      throw new Error(data.error);
+    }
+  } catch (err) {
+    if (
+      err instanceof Error &&
+      (err.message.includes('Autenticação Google') ||
+        err.message.includes('E-mail não verificado') ||
+        err.message.includes('Sessão Firebase') ||
+        err.message.includes('Parâmetros inválidos'))
+    ) {
+      throw err;
+    }
   }
-  return Boolean(data.valid);
+
+  return await clientVerifyScryptPassword(password, hash);
 }
 
 export async function logFirestoreActivity(

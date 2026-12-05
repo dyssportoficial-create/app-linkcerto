@@ -3,15 +3,14 @@
   "buildCommand": "npm run build",
   "outputDirectory": "dist",
   "functions": {
-    "api/index.ts": {
+    "api/**/*.ts": {
+      "includeFiles": "firebase-applet-config.json"
+    },
+    "api/admin/android-bundle.ts": {
       "includeFiles": "{firebase-applet-config.json,android-app/**,MANUAL_*.md}"
     }
   },
   "rewrites": [
-    {
-      "source": "/api/(.*)",
-      "destination": "/api/index"
-    },
     {
       "source": "/((?!api/).*)",
       "destination": "/index.html"

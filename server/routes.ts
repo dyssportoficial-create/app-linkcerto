@@ -2,12 +2,14 @@ import express, { type NextFunction, type Request, type Response } from 'express
 import { getApp, getApps, initializeApp } from 'firebase-admin/app';
 import { getAuth, type DecodedIdToken } from 'firebase-admin/auth';
 import fs from 'node:fs';
+import { createRequire } from 'node:module';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { hashPassword, hashToken, validateMediaUrl, verifyPassword } from './security';
 
 const __filename = fileURLToPath(import.meta.url);
 const __dirname = path.dirname(__filename);
+const require = createRequire(import.meta.url);
 
 function resolveProjectRoot(): string {
   if (fs.existsSync(path.resolve(process.cwd(), 'firebase-applet-config.json'))) {
@@ -23,6 +25,15 @@ function resolveFirebaseProjectId(): string | undefined {
     process.env.GOOGLE_CLOUD_PROJECT?.trim();
   if (fromEnv && fromEnv !== 'remixed-project-id') {
     return fromEnv;
+  }
+
+  try {
+    const staticCfg = require('../firebase-applet-config.json') as { projectId?: string };
+    if (staticCfg?.projectId && staticCfg.projectId !== 'remixed-project-id') {
+      return staticCfg.projectId.trim();
+    }
+  } catch {
+    // Fallback to filesystem lookup
   }
 
   const candidatePaths = [

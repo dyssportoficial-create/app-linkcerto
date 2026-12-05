@@ -2,14 +2,6 @@
   "$schema": "https://openapi.vercel.sh/vercel.json",
   "buildCommand": "npm run build",
   "outputDirectory": "dist",
-  "functions": {
-    "api/**/*.ts": {
-      "includeFiles": "firebase-applet-config.json"
-    },
-    "api/admin/android-bundle.ts": {
-      "includeFiles": "{firebase-applet-config.json,android-app/**,MANUAL_*.md}"
-    }
-  },
   "rewrites": [
     {
       "source": "/((?!api/).*)",

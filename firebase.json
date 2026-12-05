@@ -1,0 +1,21 @@
+{
+  "firestore": {
+    "database": "ai-studio-linkcertotvhd-2d01e068-ece6-45f9-b418-dd30979a7d91",
+    "rules": "firestore.rules",
+    "indexes": "firestore.indexes.json"
+  },
+  "hosting": {
+    "public": "dist",
+    "ignore": [
+      "firebase.json",
+      "**/.*",
+      "**/node_modules/**"
+    ],
+    "rewrites": [
+      {
+        "source": "**",
+        "destination": "/index.html"
+      }
+    ]
+  }
+}

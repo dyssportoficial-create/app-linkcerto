@@ -103,6 +103,24 @@ async function getAuthHeader(): Promise<{ Authorization: string; 'Content-Type':
   };
 }
 
+async function parseApiJson<T extends Record<string, unknown>>(
+  res: Response,
+  fallbackError: string
+): Promise<T> {
+  const text = await res.text();
+  if (!text) {
+    if (!res.ok) throw new Error(`${fallbackError} (HTTP ${res.status})`);
+    return {} as T;
+  }
+  try {
+    return JSON.parse(text) as T;
+  } catch {
+    throw new Error(
+      `A rota /api do servidor não retornou JSON válido (HTTP ${res.status}). Verifique o deploy das funções serverless na Vercel.`
+    );
+  }
+}
+
 export async function serverHashPassword(password: string): Promise<string> {
   const headers = await getAuthHeader();
   const res = await fetch('/api/crypto/hash-password', {
@@ -110,11 +128,14 @@ export async function serverHashPassword(password: string): Promise<string> {
     headers,
     body: JSON.stringify({ password }),
   });
-  const data = await res.json();
+  const data = await parseApiJson<{ hash?: string; error?: string }>(
+    res,
+    'Erro ao proteger senha no servidor.'
+  );
   if (!res.ok || !data.hash) {
     throw new Error(data.error || 'Erro ao proteger senha no servidor.');
   }
-  return data.hash as string;
+  return data.hash;
 }
 
 export async function serverVerifyPassword(password: string, hash: string): Promise<boolean> {
@@ -124,8 +145,14 @@ export async function serverVerifyPassword(password: string, hash: string): Prom
     headers,
     body: JSON.stringify({ password, hash }),
   });
-  const data = await res.json();
-  return Boolean(res.ok && data.valid);
+  const data = await parseApiJson<{ valid?: boolean; error?: string }>(
+    res,
+    'Erro ao verificar senha no servidor.'
+  );
+  if (!res.ok) {
+    throw new Error(data.error || 'Erro ao verificar senha no servidor.');
+  }
+  return Boolean(data.valid);
 }
 
 export async function logFirestoreActivity(
@@ -227,7 +254,10 @@ export async function verifyAdminCredentials(
       storedPasswordHash: config?.adminPasswordHash || '',
     }),
   });
-  const data = await res.json();
+  const data = await parseApiJson<{ adminUsername?: string; error?: string }>(
+    res,
+    'Credenciais administrativas inválidas.'
+  );
   if (!res.ok) {
     throw new Error(data.error || 'Credenciais administrativas inválidas.');
   }

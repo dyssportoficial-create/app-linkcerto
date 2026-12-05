@@ -1,6 +1,13 @@
-import { onAuthStateChanged, signInWithPopup, signOut, type User } from 'firebase/auth';
+import {
+  getRedirectResult,
+  onAuthStateChanged,
+  signInWithPopup,
+  signInWithRedirect,
+  signOut,
+  type User,
+} from 'firebase/auth';
 import React, { createContext, useCallback, useContext, useEffect, useState } from 'react';
-import { auth, googleProvider } from '../firebase';
+import { auth, firebaseProjectId, googleProvider } from '../firebase';
 
 interface FirebaseContextValue {
   firebaseUser: User | null;
@@ -13,17 +20,62 @@ interface FirebaseContextValue {
 
 const FirebaseContext = createContext<FirebaseContextValue | null>(null);
 
+function formatFirebaseAuthError(err: unknown): string {
+  const code =
+    typeof err === 'object' && err !== null && 'code' in err
+      ? String((err as { code?: unknown }).code || '')
+      : '';
+  const hostname = typeof window !== 'undefined' ? window.location.hostname : '';
+
+  switch (code) {
+    case 'auth/unauthorized-domain':
+      return `Domínio "${hostname}" não autorizado no Firebase Authentication. Acesse Firebase Console > Authentication > Settings > Authorized domains (projeto ${firebaseProjectId}) e adicione "${hostname}".`;
+    case 'auth/popup-closed-by-user':
+    case 'auth/cancelled-popup-request':
+      return 'Login Google cancelado antes da conclusão.';
+    case 'auth/popup-blocked':
+      return 'O navegador bloqueou a janela do Google. Permita pop-ups para este site e tente novamente.';
+    case 'auth/network-request-failed':
+      return 'Falha de rede ao conectar com o Firebase. Verifique sua conexão e tente novamente.';
+    case 'auth/operation-not-allowed':
+      return 'Provedor Google não habilitado no Firebase Authentication deste projeto.';
+    case 'auth/invalid-api-key':
+      return 'Chave de API do Firebase inválida nas configurações de deploy.';
+    default:
+      return err instanceof Error ? err.message : 'Falha na autenticação Google.';
+  }
+}
+
 export const FirebaseProvider: React.FC<{ children: React.ReactNode }> = ({ children }) => {
   const [firebaseUser, setFirebaseUser] = useState<User | null>(null);
   const [authReady, setAuthReady] = useState(false);
   const [authError, setAuthError] = useState<string | null>(null);
 
   useEffect(() => {
+    let active = true;
+
+    getRedirectResult(auth)
+      .then((result) => {
+        if (active && result?.user) {
+          setFirebaseUser(result.user);
+        }
+      })
+      .catch((err) => {
+        if (active) {
+          setAuthError(formatFirebaseAuthError(err));
+        }
+      });
+
     const unsubscribe = onAuthStateChanged(auth, (user) => {
+      if (!active) return;
       setFirebaseUser(user);
       setAuthReady(true);
     });
-    return unsubscribe;
+
+    return () => {
+      active = false;
+      unsubscribe();
+    };
   }, []);
 
   const signInWithGoogle = useCallback(async (): Promise<User | null> => {
@@ -33,8 +85,21 @@ export const FirebaseProvider: React.FC<{ children: React.ReactNode }> = ({ chil
       setFirebaseUser(cred.user);
       return cred.user;
     } catch (err) {
-      const msg = err instanceof Error ? err.message : 'Falha na autenticação Google.';
-      setAuthError(msg);
+      const code =
+        typeof err === 'object' && err !== null && 'code' in err
+          ? String((err as { code?: unknown }).code || '')
+          : '';
+      const isInIframe = typeof window !== 'undefined' && window.self !== window.top;
+      if (code === 'auth/popup-blocked' && !isInIframe) {
+        try {
+          await signInWithRedirect(auth, googleProvider);
+          return null;
+        } catch (redirectErr) {
+          setAuthError(formatFirebaseAuthError(redirectErr));
+          return null;
+        }
+      }
+      setAuthError(formatFirebaseAuthError(err));
       return null;
     }
   }, []);

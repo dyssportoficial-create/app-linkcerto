@@ -3,16 +3,51 @@ import { getApp, getApps, initializeApp } from 'firebase-admin/app';
 import { getAuth, type DecodedIdToken } from 'firebase-admin/auth';
 import fs from 'node:fs';
 import path from 'node:path';
-import { hashPassword, hashToken, validateMediaUrl, verifyPassword } from './security.ts';
+import { fileURLToPath } from 'node:url';
+import { hashPassword, hashToken, validateMediaUrl, verifyPassword } from './security';
 
-const firebaseConfigPath = path.resolve(process.cwd(), 'firebase-applet-config.json');
-const firebaseProjectId = fs.existsSync(firebaseConfigPath)
-  ? (JSON.parse(fs.readFileSync(firebaseConfigPath, 'utf8')) as { projectId?: string }).projectId
-  : undefined;
+const __filename = fileURLToPath(import.meta.url);
+const __dirname = path.dirname(__filename);
+
+function resolveProjectRoot(): string {
+  if (fs.existsSync(path.resolve(process.cwd(), 'firebase-applet-config.json'))) {
+    return process.cwd();
+  }
+  return path.resolve(__dirname, '..');
+}
+
+function resolveFirebaseProjectId(): string | undefined {
+  const fromEnv =
+    process.env.FIREBASE_PROJECT_ID?.trim() ||
+    process.env.VITE_FIREBASE_PROJECT_ID?.trim() ||
+    process.env.GOOGLE_CLOUD_PROJECT?.trim();
+  if (fromEnv && fromEnv !== 'remixed-project-id') {
+    return fromEnv;
+  }
+
+  const candidatePaths = [
+    path.resolve(process.cwd(), 'firebase-applet-config.json'),
+    path.resolve(__dirname, '../firebase-applet-config.json'),
+  ];
+  for (const cfgPath of candidatePaths) {
+    if (fs.existsSync(cfgPath)) {
+      try {
+        const parsed = JSON.parse(fs.readFileSync(cfgPath, 'utf8')) as { projectId?: string };
+        if (parsed.projectId && parsed.projectId !== 'remixed-project-id') {
+          return parsed.projectId.trim();
+        }
+      } catch {
+        // Ignore parse errors and try next candidate
+      }
+    }
+  }
+  return undefined;
+}
 
 function getFirebaseAdminAuth() {
-  if (!firebaseProjectId || firebaseProjectId === 'remixed-project-id') {
-    throw new Error('Firebase projectId não configurado.');
+  const firebaseProjectId = resolveFirebaseProjectId();
+  if (!firebaseProjectId) {
+    throw new Error('Firebase projectId não configurado no servidor.');
   }
   const app = getApps().length ? getApp() : initializeApp({ projectId: firebaseProjectId });
   return getAuth(app);
@@ -49,15 +84,27 @@ async function requireFirebaseUser(
     return;
   }
 
+  let adminAuth: ReturnType<typeof getAuth>;
   try {
-    const decoded = await getFirebaseAdminAuth().verifyIdToken(idToken);
+    adminAuth = getFirebaseAdminAuth();
+  } catch (err) {
+    console.error('Firebase Admin config error:', err);
+    res.status(500).json({
+      error: err instanceof Error ? err.message : 'Erro de configuração Firebase no servidor.',
+    });
+    return;
+  }
+
+  try {
+    const decoded = await adminAuth.verifyIdToken(idToken);
     if (!decoded.email_verified) {
       res.status(403).json({ error: 'E-mail não verificado no Firebase Auth.' });
       return;
     }
     req.firebaseToken = decoded;
     next();
-  } catch {
+  } catch (err) {
+    console.warn('Firebase verifyIdToken failed:', err instanceof Error ? err.message : err);
     res.status(401).json({ error: 'Sessão Firebase expirada ou inválida.' });
   }
 }
@@ -81,7 +128,12 @@ export function createApiRouter(): express.Router {
   const router = express.Router();
 
   router.get('/health', (_req, res) => {
-    res.json({ ok: true, service: 'LINKCERTO TV HD API', database: 'firestore' });
+    res.json({
+      ok: true,
+      service: 'LINKCERTO TV HD API',
+      database: 'firestore',
+      firebaseConfigured: Boolean(resolveFirebaseProjectId()),
+    });
   });
 
   // ==================== SERVER-SIDE SCRYPT CRYPTO ====================
@@ -195,7 +247,7 @@ export function createApiRouter(): express.Router {
 
   // ==================== ANDROID SOURCE BUNDLE EXPORT ====================
   router.get('/admin/android-bundle', requireFirebaseAdmin, (_req, res) => {
-    const rootDir = process.cwd();
+    const rootDir = resolveProjectRoot();
     const androidDir = path.resolve(rootDir, 'android-app');
     const files: Array<{ path: string; content: string }> = [];
 

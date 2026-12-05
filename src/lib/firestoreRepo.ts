@@ -650,21 +650,39 @@ export async function loginSubscriberWithFirestore(
     }
 
     const max24h = new Date(Date.now() + 24 * 60 * 60 * 1000).toISOString();
-    const sessionExpiry = subUser.expires_at < max24h ? subUser.expires_at : max24h;
-    const existingThis = sessSnap.docs.find((d) => d.id === sessionDocId);
-    if (existingThis) {
-      await updateDoc(doc(db, sessionsPath, sessionDocId), {
-        deviceName: deviceName.slice(0, 80),
-        active: true,
-        expiresAt: sessionExpiry,
-        lastSeenAt: serverTimestamp(),
-      });
+    const sessionExpiry = (subUser.expires_at < max24h ? subUser.expires_at : max24h).slice(0, 40);
+    const safeDeviceName = (deviceName || 'Dispositivo').trim().slice(0, 80) || 'Dispositivo';
+    const sessionRef = doc(db, sessionsPath, sessionDocId);
+    const existingSessionSnap = await getDoc(sessionRef);
+
+    if (existingSessionSnap.exists()) {
+      const prevData = existingSessionSnap.data();
+      if (prevData.subscriberId === subUser.id && prevData.deviceId === cleanDeviceId) {
+        await updateDoc(sessionRef, {
+          deviceName: safeDeviceName,
+          active: true,
+          expiresAt: sessionExpiry,
+          lastSeenAt: serverTimestamp(),
+        });
+      } else {
+        await deleteDoc(sessionRef);
+        await setDoc(sessionRef, {
+          userId: uid,
+          subscriberId: subUser.id,
+          deviceId: cleanDeviceId,
+          deviceName: safeDeviceName,
+          active: true,
+          createdAt: serverTimestamp(),
+          expiresAt: sessionExpiry,
+          lastSeenAt: serverTimestamp(),
+        });
+      }
     } else {
-      await setDoc(doc(db, sessionsPath, sessionDocId), {
+      await setDoc(sessionRef, {
         userId: uid,
         subscriberId: subUser.id,
         deviceId: cleanDeviceId,
-        deviceName: deviceName.slice(0, 80),
+        deviceName: safeDeviceName,
         active: true,
         createdAt: serverTimestamp(),
         expiresAt: sessionExpiry,

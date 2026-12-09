@@ -125,7 +125,7 @@ service cloud.firestore {
 
     function isValidChannel(data) {
       return data.keys().hasAll(['name', 'logoUrl', 'streamUrl', 'category', 'description', 'status', 'sortOrder', 'createdAt', 'updatedAt']) &&
-        data.keys().hasOnly(['name', 'logoUrl', 'streamUrl', 'category', 'description', 'status', 'sortOrder', 'createdAt', 'updatedAt']) &&
+        data.keys().hasOnly(['name', 'logoUrl', 'streamUrl', 'category', 'description', 'status', 'sortOrder', 'isAdult', 'passwordHash', 'createdAt', 'updatedAt']) &&
         data.name is string && data.name.size() >= 1 && data.name.size() <= 120 &&
         isValidOptionalUrl(data.logoUrl) &&
         isValidStreamUrl(data.streamUrl) &&
@@ -133,6 +133,8 @@ service cloud.firestore {
         data.description is string && data.description.size() <= 600 &&
         data.status in ['active', 'inactive'] &&
         data.sortOrder is int && data.sortOrder >= 0 && data.sortOrder <= 100000 &&
+        (!('isAdult' in data) || data.isAdult is bool) &&
+        (!('passwordHash' in data) || (data.passwordHash is string && data.passwordHash.size() <= 256)) &&
         data.createdAt is timestamp &&
         data.updatedAt is timestamp;
     }
@@ -356,7 +358,7 @@ service cloud.firestore {
         isValidChannel(incoming()) &&
         incoming().createdAt == existing().createdAt &&
         incoming().updatedAt == request.time &&
-        incoming().diff(existing()).affectedKeys().hasOnly(['name', 'logoUrl', 'streamUrl', 'category', 'description', 'status', 'sortOrder', 'updatedAt']);
+        incoming().diff(existing()).affectedKeys().hasOnly(['name', 'logoUrl', 'streamUrl', 'category', 'description', 'status', 'sortOrder', 'isAdult', 'passwordHash', 'updatedAt']);
       allow delete: if isValidId(channelId) && isAdmin();
     }
 

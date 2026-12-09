@@ -10,6 +10,7 @@ import {
   KeyRound,
   LayoutDashboard,
   Link2Off,
+  Lock,
   LogOut,
   Plus,
   Radio,
@@ -116,6 +117,9 @@ export const AdminPanel: React.FC<AdminPanelProps> = ({
     description: '',
     status: 'active' as 'active' | 'inactive',
     sort_order: 1,
+    is_adult: false,
+    password: '',
+    remove_password: false,
   });
   const [testingChannelId, setTestingChannelId] = useState<string | null>(null);
   const [channelTestResults, setChannelTestResults] = useState<Record<string, string>>({});
@@ -899,6 +903,9 @@ export const AdminPanel: React.FC<AdminPanelProps> = ({
                         description: '',
                         status: 'active',
                         sort_order: channels.length + 1,
+                        is_adult: false,
+                        password: '',
+                        remove_password: false,
                       });
                       setChannelModalOpen(true);
                     }}
@@ -932,7 +939,17 @@ export const AdminPanel: React.FC<AdminPanelProps> = ({
                       channels.map((ch) => (
                         <tr key={ch.id} className="hover:bg-[#0D1E3A]">
                           <td className="px-4 py-3 font-mono-tabular text-slate-300">#{ch.sort_order}</td>
-                          <td className="px-4 py-3 font-semibold text-white">{ch.name}</td>
+                          <td className="px-4 py-3 font-semibold text-white">
+                            <div className="flex items-center gap-2">
+                              <span>{ch.name}</span>
+                              {ch.is_adult && (
+                                <span className="inline-flex items-center gap-1 text-[11px] font-medium text-[#F97316]">
+                                  {ch.has_password && <Lock className="h-3 w-3" />}
+                                  <span>+18</span>
+                                </span>
+                              )}
+                            </div>
+                          </td>
                           <td className="px-4 py-3 max-w-xs">
                             <p className="truncate font-mono-tabular text-slate-400">{ch.stream_url}</p>
                             {channelTestResults[ch.id] && (
@@ -965,6 +982,9 @@ export const AdminPanel: React.FC<AdminPanelProps> = ({
                                     description: ch.description,
                                     status: ch.status,
                                     sort_order: ch.sort_order,
+                                    is_adult: Boolean(ch.is_adult),
+                                    password: '',
+                                    remove_password: false,
                                   });
                                   setChannelModalOpen(true);
                                 }}
@@ -1546,6 +1566,75 @@ export const AdminPanel: React.FC<AdminPanelProps> = ({
                   </select>
                 </div>
               </div>
+              <div className="rounded-lg bg-[#060D1A] border border-[#1E3B68] p-3.5 flex flex-col gap-3">
+                <label className="flex items-center gap-2.5 text-slate-200 font-medium cursor-pointer">
+                  <input
+                    type="checkbox"
+                    checked={channelForm.is_adult}
+                    onChange={(e) =>
+                      setChannelForm({
+                        ...channelForm,
+                        is_adult: e.target.checked,
+                        category: e.target.checked ? 'Adulto' : 'Geral',
+                        password: e.target.checked ? channelForm.password : '',
+                        remove_password: !e.target.checked,
+                      })
+                    }
+                    className="h-4 w-4 accent-[#F97316] rounded"
+                  />
+                  <span>Canal adulto (+18)</span>
+                </label>
+
+                {channelForm.is_adult && (
+                  <div className="flex flex-col gap-2">
+                    <label className="block text-slate-300" htmlFor="channel-adult-password">
+                      {editingChannel?.has_password && !channelForm.remove_password
+                        ? 'Nova senha do canal (deixe vazio para manter a atual)'
+                        : 'Senha para assistir este canal (mínimo 4 caracteres)'}
+                    </label>
+                    <div className="relative">
+                      <Lock className="absolute left-3 top-1/2 -translate-y-1/2 h-3.5 w-3.5 text-slate-400" />
+                      <input
+                        id="channel-adult-password"
+                        type="password"
+                        minLength={channelForm.password.length > 0 ? 4 : 0}
+                        placeholder={
+                          editingChannel?.has_password && !channelForm.remove_password
+                            ? '•••••••• (senha ativa)'
+                            : 'Ex: 1234 ou senha exclusiva'
+                        }
+                        value={channelForm.password}
+                        onChange={(e) =>
+                          setChannelForm({
+                            ...channelForm,
+                            password: e.target.value,
+                            remove_password: false,
+                          })
+                        }
+                        className="w-full rounded-lg bg-[#0A162B] border border-[#1E3B68] py-2.5 pl-9 pr-3 text-white placeholder-slate-500"
+                      />
+                    </div>
+                    {editingChannel?.has_password && !channelForm.remove_password && (
+                      <label className="flex items-center gap-2 text-[11px] text-slate-400 cursor-pointer">
+                        <input
+                          type="checkbox"
+                          checked={channelForm.remove_password}
+                          onChange={(e) =>
+                            setChannelForm({
+                              ...channelForm,
+                              remove_password: e.target.checked,
+                              password: '',
+                            })
+                          }
+                          className="h-3.5 w-3.5 accent-[#F97316]"
+                        />
+                        <span>Remover senha deste canal</span>
+                      </label>
+                    )}
+                  </div>
+                )}
+              </div>
+
               <div>
                 <label className="block text-slate-300 mb-1">Descrição</label>
                 <textarea

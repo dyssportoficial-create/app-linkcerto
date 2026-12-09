@@ -724,6 +724,8 @@ export async function fetchSubscriberCatalog(subscriberId: string): Promise<{
           description: String(x.description || ''),
           status: (x.status as 'active' | 'inactive') || 'active',
           sort_order: Number(x.sortOrder) || 0,
+          is_adult: Boolean(x.isAdult),
+          has_password: Boolean(x.passwordHash),
           created_at: toIsoString(x.createdAt),
         };
       })
@@ -854,7 +856,8 @@ export async function authorizeFirestorePlayback(
   username: string,
   itemType: 'channel' | 'movie' | 'episode',
   itemId: string,
-  seriesContext?: { seriesId: string; seasonId: string; seriesTitle: string }
+  seriesContext?: { seriesId: string; seasonId: string; seriesTitle: string },
+  channelPassword?: string
 ): Promise<{ authorized: boolean; streamUrl: string; title: string; subtitle: string }> {
   if (!subscriberId || !sessionId) throw new Error('Sessão encerrada.');
 
@@ -895,8 +898,18 @@ export async function authorizeFirestorePlayback(
       throw new Error('Canal indisponível ou desativado.');
     }
     const d = snap.data();
+    const channelHash = String(d.passwordHash || '');
+    if (channelHash) {
+      if (!channelPassword) {
+        throw new Error('CANAL_SENHA_NECESSARIA');
+      }
+      const pwdValid = await serverVerifyPassword(channelPassword, channelHash);
+      if (!pwdValid) {
+        throw new Error('CANAL_SENHA_INCORRETA');
+      }
+    }
     title = String(d.name || '');
-    subtitle = 'Ao vivo';
+    subtitle = d.isAdult ? 'Ao vivo · +18' : 'Ao vivo';
     streamUrl = String(d.streamUrl || '');
   } else if (itemType === 'movie') {
     const snap = await getDoc(doc(db, 'movies', itemId));
@@ -1392,6 +1405,8 @@ export async function fetchAdminChannels(): Promise<Channel[]> {
           description: String(x.description || ''),
           status: (x.status as 'active' | 'inactive') || 'active',
           sort_order: Number(x.sortOrder) || 0,
+          is_adult: Boolean(x.isAdult),
+          has_password: Boolean(x.passwordHash),
           created_at: toIsoString(x.createdAt),
         };
       })
@@ -1411,17 +1426,38 @@ export async function adminSaveChannel(
     description: string;
     status: 'active' | 'inactive';
     sort_order: number;
+    is_adult?: boolean;
+    password?: string;
+    remove_password?: boolean;
   },
   adminUsername: string
 ): Promise<void> {
+  const isAdult = Boolean(form.is_adult);
+  const rawPwd = (form.password || '').trim();
+  let passwordHash = '';
+
+  if (isAdult && !form.remove_password) {
+    if (rawPwd.length > 0) {
+      if (rawPwd.length < 4 || rawPwd.length > 128) {
+        throw new Error('A senha do canal adulto deve ter entre 4 e 128 caracteres.');
+      }
+      passwordHash = await serverHashPassword(rawPwd);
+    } else if (editing?.has_password) {
+      const existingSnap = await getDoc(doc(db, 'channels', editing.id));
+      passwordHash = existingSnap.exists() ? String(existingSnap.data().passwordHash || '') : '';
+    }
+  }
+
   const payload = {
     name: form.name.trim().slice(0, 120),
     logoUrl: sanitizeOptionalUrl(form.logo_url, true),
     streamUrl: sanitizeRequiredStreamUrl(form.stream_url),
-    category: (form.category.trim() || 'Geral').slice(0, 80),
+    category: (isAdult ? 'Adulto' : form.category.trim() || 'Geral').slice(0, 80),
     description: form.description.trim().slice(0, 600),
     status: form.status === 'inactive' ? 'inactive' : 'active',
     sortOrder: Math.max(0, Math.min(100000, Math.floor(Number(form.sort_order) || 0))),
+    isAdult,
+    passwordHash,
     updatedAt: serverTimestamp(),
   };
   if (!payload.name) throw new Error('Informe o nome do canal.');
@@ -1433,7 +1469,7 @@ export async function adminSaveChannel(
     } else {
       const id = makeDocId('ch');
       await setDoc(doc(db, 'channels', id), { ...payload, createdAt: serverTimestamp() });
-      await logFirestoreActivity('admin', adminUsername, 'CANAL_CRIADO', payload.name, payload.category);
+      await logFirestoreActivity('admin', adminUsername, 'CANAL_CRIADO', payload.name, isAdult ? 'Adulto +18' : payload.category);
     }
   } catch (err) {
     handleFirestoreError(err, OperationType.WRITE, 'channels');

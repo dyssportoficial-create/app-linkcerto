@@ -23,6 +23,8 @@ export interface Channel {
   description: string;
   status: 'active' | 'inactive';
   sort_order: number;
+  is_adult?: boolean;
+  has_password?: boolean;
   created_at: string;
 }
 

@@ -6,6 +6,7 @@ import {
   Film,
   Home,
   Info,
+  Lock,
   LogOut,
   MonitorSmartphone,
   Play,
@@ -13,6 +14,7 @@ import {
   Search,
   Tv,
   User as UserIcon,
+  X,
 } from 'lucide-react';
 import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import {
@@ -74,6 +76,16 @@ export const StreamingApp: React.FC<StreamingAppProps> = ({
   // Account info
   const [accountUser, setAccountUser] = useState<SubscriberUser>(session.user);
   const [accountSessions, setAccountSessions] = useState<UserSessionRow[]>([]);
+
+  // Adult Channel Password Prompt
+  const [unlockedChannelPasswords, setUnlockedChannelPasswords] = useState<Record<string, string>>({});
+  const [channelUnlockPrompt, setChannelUnlockPrompt] = useState<{
+    channel: Channel;
+    extra?: Partial<PlayerMediaItem>;
+  } | null>(null);
+  const [channelPinInput, setChannelPinInput] = useState('');
+  const [channelPinError, setChannelPinError] = useState<string | null>(null);
+  const [unlockingChannel, setUnlockingChannel] = useState(false);
 
   const mainViewportRef = useRef<HTMLDivElement>(null);
   const playerMediaRef = useRef<PlayerMediaItem | null>(null);
@@ -160,9 +172,24 @@ export const StreamingApp: React.FC<StreamingAppProps> = ({
     async (
       itemType: 'channel' | 'movie' | 'episode',
       itemId: string,
-      extra?: Partial<PlayerMediaItem>
-    ) => {
+      extra?: Partial<PlayerMediaItem>,
+      channelPasswordOverride?: string
+    ): Promise<boolean> => {
       setAccessError(null);
+      const targetChannel = itemType === 'channel' ? channels.find((c) => c.id === itemId) : undefined;
+      const effectiveChannelPwd =
+        itemType === 'channel'
+          ? (channelPasswordOverride ?? unlockedChannelPasswords[itemId])
+          : undefined;
+
+      if (itemType === 'channel' && targetChannel?.has_password && !effectiveChannelPwd) {
+        setPlayerMedia(null);
+        setChannelPinInput('');
+        setChannelPinError(null);
+        setChannelUnlockPrompt({ channel: targetChannel, extra });
+        return false;
+      }
+
       try {
         const seriesContext =
           itemType === 'episode' && extra?.seriesId && extra?.seasonId
@@ -179,18 +206,23 @@ export const StreamingApp: React.FC<StreamingAppProps> = ({
           session.user.username,
           itemType,
           itemId,
-          seriesContext
+          seriesContext,
+          effectiveChannelPwd
         );
 
         let posterUrl = extra?.posterUrl || '';
         if (!posterUrl) {
           if (itemType === 'channel') {
-            posterUrl = channels.find((c) => c.id === itemId)?.logo_url || '';
+            posterUrl = targetChannel?.logo_url || '';
           } else if (itemType === 'movie') {
             posterUrl = movies.find((m) => m.id === itemId)?.poster_url || '';
           } else if (itemType === 'episode' && extra?.seriesId) {
             posterUrl = series.find((s) => s.id === extra.seriesId)?.poster_url || '';
           }
+        }
+
+        if (itemType === 'channel' && effectiveChannelPwd) {
+          setUnlockedChannelPasswords((prev) => ({ ...prev, [itemId]: effectiveChannelPwd }));
         }
 
         setSelectedMovie(null);
@@ -204,20 +236,46 @@ export const StreamingApp: React.FC<StreamingAppProps> = ({
           posterUrl,
           ...extra,
         });
+        return true;
       } catch (err) {
         const msg = err instanceof Error ? err.message : 'Falha ao validar reprodução.';
+        if (msg === 'CANAL_SENHA_NECESSARIA' || msg === 'CANAL_SENHA_INCORRETA') {
+          setUnlockedChannelPasswords((prev) => {
+            const copy = { ...prev };
+            delete copy[itemId];
+            return copy;
+          });
+          if (targetChannel) {
+            setPlayerMedia(null);
+            setChannelPinError(msg === 'CANAL_SENHA_INCORRETA' ? 'Senha incorreta para este canal.' : null);
+            setChannelUnlockPrompt({ channel: targetChannel, extra });
+          } else {
+            setAccessError('Senha necessária para este canal adulto.');
+          }
+          return false;
+        }
         if (
           msg.includes('sessão foi encerrada') ||
           msg.includes('bloqueado ou expirado') ||
           msg.includes('Sessão encerrada')
         ) {
           onSessionExpired(msg);
-          return;
+          return false;
         }
         setAccessError(msg);
+        return false;
       }
     },
-    [channels, movies, onSessionExpired, series, session.sessionId, session.user.id, session.user.username]
+    [
+      channels,
+      movies,
+      onSessionExpired,
+      series,
+      session.sessionId,
+      session.user.id,
+      session.user.username,
+      unlockedChannelPasswords,
+    ]
   );
 
   const handleSaveProgress = useCallback(
@@ -588,7 +646,13 @@ export const StreamingApp: React.FC<StreamingAppProps> = ({
                           <MediaCard
                             key={ch.id}
                             title={ch.name}
-                            meta="Ao vivo"
+                            meta={
+                              ch.has_password
+                                ? 'Ao vivo · +18 · Senha'
+                                : ch.is_adult
+                                  ? 'Ao vivo · +18'
+                                  : 'Ao vivo'
+                            }
                             imageUrl={ch.logo_url}
                             aspect="landscape"
                             isLive
@@ -721,11 +785,20 @@ export const StreamingApp: React.FC<StreamingAppProps> = ({
                               )}
                             </div>
                             <div className="min-w-0">
-                              <h3 className="font-display text-sm font-bold text-white truncate">
-                                {ch.name}
-                              </h3>
+                              <div className="flex items-center gap-1.5">
+                                {ch.has_password && (
+                                  <Lock className="h-3.5 w-3.5 text-[#F97316] shrink-0" />
+                                )}
+                                <h3 className="font-display text-sm font-bold text-white truncate">
+                                  {ch.name}
+                                </h3>
+                              </div>
                               <p className="text-xs text-slate-400 truncate">
-                                Transmissão ao vivo
+                                {ch.has_password
+                                  ? 'Transmissão ao vivo · +18 · Protegido por senha'
+                                  : ch.is_adult
+                                    ? 'Transmissão ao vivo · +18'
+                                    : 'Transmissão ao vivo'}
                               </p>
                               {ch.description && (
                                 <p className="mt-1 text-[11px] text-slate-500 truncate">
@@ -902,7 +975,13 @@ export const StreamingApp: React.FC<StreamingAppProps> = ({
                         <MediaCard
                           key={`fav-c-${ch.id}`}
                           title={ch.name}
-                          meta="Canal ao vivo"
+                          meta={
+                            ch.has_password
+                              ? 'Canal ao vivo · +18 · Senha'
+                              : ch.is_adult
+                                ? 'Canal ao vivo · +18'
+                                : 'Canal ao vivo'
+                          }
                           imageUrl={ch.logo_url}
                           aspect="landscape"
                           isLive
@@ -1138,6 +1217,111 @@ export const StreamingApp: React.FC<StreamingAppProps> = ({
           }
           onSaveProgress={handleSaveProgress}
         />
+      )}
+
+      {channelUnlockPrompt && (
+        <div className="fixed inset-0 z-50 flex items-center justify-center bg-black/80 p-4 backdrop-blur-sm">
+          <div className="w-full max-w-md rounded-2xl bg-[#0A162B] border border-[#1E3B68] p-6 shadow-2xl">
+            <div className="flex items-start justify-between gap-4 mb-4">
+              <div className="flex items-center gap-3">
+                <div className="flex h-10 w-10 items-center justify-center rounded-xl bg-[#132C54] border border-[#224A87] text-[#F97316] shrink-0">
+                  <Lock className="h-5 w-5" />
+                </div>
+                <div>
+                  <h3 className="font-display text-base font-bold text-white">
+                    Canal Adulto (+18)
+                  </h3>
+                  <p className="text-xs text-slate-400 truncate max-w-[260px]">
+                    {channelUnlockPrompt.channel.name}
+                  </p>
+                </div>
+              </div>
+              <button
+                type="button"
+                onClick={() => {
+                  setChannelUnlockPrompt(null);
+                  setChannelPinInput('');
+                  setChannelPinError(null);
+                }}
+                className="text-slate-400 hover:text-white"
+              >
+                <X className="h-5 w-5" />
+              </button>
+            </div>
+
+            <p className="text-xs text-slate-300 leading-relaxed mb-4">
+              Este canal é protegido por controle parental. Digite a senha configurada pelo administrador para liberar a reprodução.
+            </p>
+
+            {channelPinError && (
+              <div className="mb-3 rounded-lg bg-red-950/60 border border-red-700/60 px-3 py-2.5 text-xs text-red-200">
+                {channelPinError}
+              </div>
+            )}
+
+            <form
+              onSubmit={async (e) => {
+                e.preventDefault();
+                if (!channelPinInput.trim()) return;
+                setUnlockingChannel(true);
+                setChannelPinError(null);
+                try {
+                  const ok = await authorizeAndPlay(
+                    'channel',
+                    channelUnlockPrompt.channel.id,
+                    channelUnlockPrompt.extra,
+                    channelPinInput.trim()
+                  );
+                  if (ok) {
+                    setChannelUnlockPrompt(null);
+                    setChannelPinInput('');
+                    setChannelPinError(null);
+                  }
+                } finally {
+                  setUnlockingChannel(false);
+                }
+              }}
+              className="flex flex-col gap-3"
+            >
+              <div>
+                <label className="block text-xs font-medium text-slate-300 mb-1.5" htmlFor="adult-channel-pin">
+                  Senha de acesso do canal
+                </label>
+                <input
+                  id="adult-channel-pin"
+                  type="password"
+                  autoFocus
+                  required
+                  value={channelPinInput}
+                  onChange={(e) => setChannelPinInput(e.target.value)}
+                  placeholder="Digite a senha"
+                  className="w-full rounded-lg bg-[#060D1A] border border-[#1E3B68] px-3.5 py-2.5 text-sm text-white placeholder-slate-500 focus:border-[#F97316] focus:outline-none"
+                />
+              </div>
+
+              <div className="mt-1 flex justify-end gap-2">
+                <button
+                  type="button"
+                  onClick={() => {
+                    setChannelUnlockPrompt(null);
+                    setChannelPinInput('');
+                    setChannelPinError(null);
+                  }}
+                  className="rounded-lg bg-[#13294B] px-4 py-2.5 text-xs font-medium text-slate-200"
+                >
+                  Cancelar
+                </button>
+                <button
+                  type="submit"
+                  disabled={unlockingChannel}
+                  className="rounded-lg bg-[#F97316] px-5 py-2.5 text-xs font-semibold text-white hover:bg-[#EA580C] disabled:opacity-60"
+                >
+                  {unlockingChannel ? 'Verificando...' : 'Desbloquear e Assistir'}
+                </button>
+              </div>
+            </form>
+          </div>
+        </div>
       )}
     </div>
   );

@@ -228,6 +228,15 @@
         "sortOrder": {
           "type": "integer"
         },
+        "isAdult": {
+          "type": "boolean",
+          "description": "Whether the channel contains adult (+18) content."
+        },
+        "passwordHash": {
+          "type": "string",
+          "maxLength": 256,
+          "description": "Optional scrypt/PBKDF2 password hash required to watch this adult channel."
+        },
         "createdAt": {
           "type": "string",
           "format": "date-time"

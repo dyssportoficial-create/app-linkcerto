@@ -1,6 +1,6 @@
 import { AlertCircle, ArrowRight, Lock, Monitor, ShieldCheck, Smartphone, Tv, User } from 'lucide-react';
 import React, { useState } from 'react';
-import christmasBg from '../assets/images/christmas_snow_bokeh_bg_1796835036074.jpg';
+import christmasBackdrop from '../assets/images/christmas_streaming_backdrop_1796946483010.jpg';
 import { loginSubscriberWithFirestore } from '../lib/firestoreRepo';
 import type { PlaybackSessionPayload } from '../types';
 import { BrandMark } from './BrandMark';
@@ -52,19 +52,19 @@ export const UserLoginScreen: React.FC<UserLoginScreenProps> = ({
     <div className="min-h-screen relative overflow-hidden bg-[#060D1A] text-slate-100 flex flex-col justify-between">
       {/* Background Natalino */}
       <img
-        src={christmasBg}
+        src={christmasBackdrop}
         alt=""
         aria-hidden="true"
         referrerPolicy="no-referrer"
-        className="pointer-events-none absolute inset-0 h-full w-full object-cover"
+        className="pointer-events-none absolute inset-0 h-full w-full object-cover object-center"
       />
       <div
         aria-hidden="true"
-        className="pointer-events-none absolute inset-0 bg-gradient-to-b from-[#060D1A]/75 via-[#060D1A]/60 to-[#060D1A]/85"
+        className="pointer-events-none absolute inset-0 bg-gradient-to-b from-[#060D1A]/45 via-[#060D1A]/30 to-[#060D1A]/60"
       />
 
       {/* Top Bar */}
-      <header className="relative z-10 flex items-center justify-between gap-6 px-6 py-5 border-b border-white/10 bg-[#060D1A]/50 backdrop-blur-sm">
+      <header className="relative z-10 flex items-center justify-between gap-6 px-6 py-5 border-b border-white/15 bg-[#040914]/60 backdrop-blur-sm">
         <BrandMark />
         <button
           type="button"
@@ -78,20 +78,9 @@ export const UserLoginScreen: React.FC<UserLoginScreenProps> = ({
 
       {/* Main Split Frame */}
       <main className="relative z-10 mx-auto flex w-full max-w-6xl flex-1 items-center px-6 py-10">
-        <div className="w-full overflow-hidden rounded-2xl border border-white/20 bg-[#0A162B]/80 backdrop-blur-md flex flex-col md:flex-row items-stretch shadow-2xl">
+        <div className="w-full overflow-hidden rounded-2xl border border-white/25 bg-[#060D1A]/65 backdrop-blur-md flex flex-col md:flex-row items-stretch shadow-2xl">
           {/* Banner Showcase */}
-          <div className="md:w-[56%] relative overflow-hidden bg-[#071122] min-h-[320px] md:min-h-[480px] flex flex-col items-center justify-center p-8 sm:p-10 text-center">
-            <img
-              src={christmasBg}
-              alt=""
-              aria-hidden="true"
-              referrerPolicy="no-referrer"
-              className="pointer-events-none absolute inset-0 h-full w-full object-cover"
-            />
-            <div
-              aria-hidden="true"
-              className="pointer-events-none absolute inset-0 bg-gradient-to-b from-[#060D1A]/45 via-[#060D1A]/55 to-[#060D1A]/80"
-            />
+          <div className="md:w-[56%] relative overflow-hidden bg-[#040914]/55 min-h-[320px] md:min-h-[480px] flex flex-col items-center justify-center p-8 sm:p-10 text-center">
             <div className="relative z-10 flex flex-col items-center">
               <img
                 src="/assets/aistudio/logo_branco_d2e8f389.png"
@@ -113,9 +102,15 @@ export const UserLoginScreen: React.FC<UserLoginScreenProps> = ({
             </div>
           </div>
 
-          {/* Linha branca vertical separando banner e tela de usuários */}
-          <div className="hidden md:block w-px bg-white shrink-0 self-stretch" aria-hidden="true" />
-          <div className="block md:hidden h-px w-full bg-white/80 shrink-0" aria-hidden="true" />
+          {/* Linha dourada brilhante vertical separando banner e tela de usuários */}
+          <div
+            className="hidden md:block w-[2px] my-10 shrink-0 self-stretch rounded-full bg-gradient-to-b from-amber-400/20 via-[#FEF08A] to-amber-400/20 shadow-[0_0_14px_rgba(251,191,36,0.9)]"
+            aria-hidden="true"
+          />
+          <div
+            className="block md:hidden h-[2px] mx-8 shrink-0 rounded-full bg-gradient-to-r from-amber-400/20 via-[#FEF08A] to-amber-400/20 shadow-[0_0_12px_rgba(251,191,36,0.85)]"
+            aria-hidden="true"
+          />
 
           {/* Tela de Usuários (Login Form Card) */}
           <div className="md:w-[44%] bg-[#0A162B]/85 p-7 sm:p-9 flex flex-col justify-center">

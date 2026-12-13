@@ -1,5 +1,9 @@
 <?xml version="1.0" encoding="utf-8" ?>
 <component name="MainScene" extends="Scene">
+  <interface>
+    <field id="deepLinkArgs" type="assocarray" />
+  </interface>
+  <script type="text/brightscript" uri="pkg:/source/Config.brs" />
   <script type="text/brightscript" uri="pkg:/components/MainScene.brs" />
 
   <children>
@@ -10,7 +14,7 @@
     <!-- Header -->
     <Group id="headerGroup" translation="[80, 40]">
       <Label id="brandTitle" text="LINKCERTO TV HD" font="font:LargeBoldSystemFont" color="#FFFFFFFF" />
-      <Label id="headerStatus" translation="[0, 48]" text="Roku TV · Acesso por Usuário e Senha" font="font:SmallSystemFont" color="#94A3B8FF" />
+      <Label id="headerStatus" translation="[0, 48]" text="Roku OS · Acesso por Usuário e Senha" font="font:SmallSystemFont" color="#94A3B8FF" />
     </Group>
 
     <!-- LOGIN PANEL -->
@@ -42,7 +46,7 @@
       <!-- Left Item List -->
       <Rectangle translation="[0, 90]" width="680" height="780" color="#0A162BFF" />
       <Label id="listTitle" translation="[28, 112]" text="Canais ao Vivo" font="font:MediumBoldSystemFont" color="#F97316FF" />
-      <LabelList id="contentList" translation="[24, 165]" itemSize="[632, 64]" numRows="10" color="#E2E8F0FF" focusedColor="#FFFFFFFF" focusFootprintBitmapUri="" />
+      <LabelList id="contentList" translation="[24, 165]" itemSize="[632, 64]" numRows="10" color="#CBD5E1FF" focusedColor="#F97316FF" />
 
       <!-- Right Details & Episodes -->
       <Rectangle translation="[720, 90]" width="1040" height="780" color="#0A162BFF" />
@@ -56,11 +60,11 @@
 
       <!-- Series Episodes List -->
       <Label id="episodesHeading" translation="[760, 595]" text="Episódios disponíveis:" font="font:SmallBoldSystemFont" color="#F97316FF" visible="false" />
-      <LabelList id="episodesList" translation="[760, 635]" itemSize="[960, 54]" numRows="4" color="#E2E8F0FF" focusedColor="#FFFFFFFF" visible="false" />
+      <LabelList id="episodesList" translation="[760, 635]" itemSize="[960, 54]" numRows="4" color="#CBD5E1FF" focusedColor="#F97316FF" visible="false" />
     </Group>
 
     <!-- FULLSCREEN VIDEO PLAYER -->
-    <Video id="videoPlayer" width="1920" height="1080" visible="false" />
+    <Video id="videoPlayer" width="1920" height="1080" visible="false" enableUI="true" />
 
     <!-- LOADING OVERLAY -->
     <Group id="loadingGroup" translation="[660, 480]" visible="false">

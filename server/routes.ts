@@ -436,15 +436,6 @@ export function createApiRouter(): express.Router {
     }
 
     walk(rokuDir);
-    const manualPath = path.resolve(rootDir, 'MANUAL_ROKU_TV.md');
-    if (fs.existsSync(manualPath)) {
-      files.push({
-        path: 'MANUAL_ROKU_TV.md',
-        content: fs.readFileSync(manualPath, 'utf8'),
-        encoding: 'utf8',
-      });
-    }
-
     res.json({ files });
   });
 

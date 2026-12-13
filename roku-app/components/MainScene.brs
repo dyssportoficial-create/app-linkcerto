@@ -54,17 +54,79 @@ Sub Init()
     m.dialogMode = ""
 
     reg = CreateObject("roRegistrySection", "LINKCERTO_TV")
-    savedToken = reg.Read("token")
-    savedUser = reg.Read("username")
-    if savedToken <> "" and savedToken <> invalid
+    savedToken = SafeStr(reg.Read("token"))
+    savedUser = SafeStr(reg.Read("username"))
+    if savedToken <> ""
         m.token = savedToken
         m.username = savedUser
-        m.headerStatus.text = "Conectado como @" + m.username
+        m.headerStatus.text = "Conectado como @" + m.username + " · Roku OS"
         LoadCatalog()
     else
         m.btnUsername.setFocus(true)
     end if
 End Sub
+
+Function SafeStr(val As Dynamic) As String
+    if val = invalid then return ""
+    t = type(val)
+    if t = "String" or t = "roString" then return val
+    if t = "Integer" or t = "roInt" or t = "roInteger" or t = "LongInteger" or t = "roLongInteger"
+        return Str(val).Trim()
+    end if
+    if t = "Float" or t = "roFloat" or t = "Double" or t = "roDouble"
+        return Str(Int(val)).Trim()
+    end if
+    if t = "Boolean" or t = "roBoolean"
+        if val then return "true" else return "false"
+    end if
+    return ""
+End Function
+
+Function SafeInt(val As Dynamic) As Integer
+    if val = invalid then return 0
+    t = type(val)
+    if t = "Integer" or t = "roInt" or t = "roInteger" then return val
+    if t = "Float" or t = "roFloat" or t = "Double" or t = "roDouble" then return Int(val)
+    if t = "String" or t = "roString" then return Val(val)
+    return 0
+End Function
+
+Function SafeBool(val As Dynamic) As Boolean
+    if val = invalid then return false
+    t = type(val)
+    if t = "Boolean" or t = "roBoolean" then return val
+    return false
+End Function
+
+Function ResolveMediaUrl(rawUrl As Dynamic) As String
+    s = SafeStr(rawUrl).Trim()
+    if s = "" then return ""
+    if Left(s, 1) = "/"
+        base = GetApiBaseUrl()
+        if Right(base, 1) = "/" then base = Left(base, Len(base) - 1)
+        return base + s
+    end if
+    return s
+End Function
+
+Function BuildDarkDialogPalette() As Object
+    palette = CreateObject("roSGNode", "RSGPalette")
+    if palette <> invalid
+        palette.colors = {
+            DialogBackgroundColor: "#0A162BFF",
+            DialogItemColor: "#E2E8F0FF",
+            DialogTextColor: "#FFFFFFFF",
+            DialogFocusColor: "#F97316FF",
+            DialogFocusItemColor: "#FFFFFFFF",
+            DialogSecondaryTextColor: "#94A3B8FF",
+            DialogSecondaryItemColor: "#CBD5E1FF",
+            DialogInputFieldColor: "#060D1AFF",
+            DialogKeyboardColor: "#060D1AFF",
+            DialogFootprintColor: "#F97316FF"
+        }
+    end if
+    return palette
+End Function
 
 Sub ShowLoading(show As Boolean, msg = "Carregando..." As String)
     m.loadingLabel.text = msg
@@ -86,15 +148,16 @@ Sub OnApiResult(event As Object)
     ShowLoading(false)
     if res = invalid then return
 
-    action = res.action
+    action = SafeStr(res.action)
     resp = res.response
+    if resp = invalid then return
 
     if action = "login"
-        if resp.ok
+        if SafeBool(resp.ok)
             data = resp.data
-            m.token = data.token
+            m.token = SafeStr(data.token)
             if data.user <> invalid and data.user.username <> invalid
-                m.username = data.user.username
+                m.username = SafeStr(data.user.username)
             end if
             reg = CreateObject("roRegistrySection", "LINKCERTO_TV")
             reg.Write("token", m.token)
@@ -102,13 +165,13 @@ Sub OnApiResult(event As Object)
             reg.Flush()
 
             m.loginError.text = ""
-            m.headerStatus.text = "Conectado como @" + m.username + " · Roku TV"
+            m.headerStatus.text = "Conectado como @" + m.username + " · Roku OS"
             LoadCatalog()
         else
-            m.loginError.text = resp.error
+            m.loginError.text = SafeStr(resp.error)
         end if
     else if action = "catalog"
-        if resp.ok
+        if SafeBool(resp.ok)
             m.catalog = resp.data
             m.loginGroup.visible = false
             m.browseGroup.visible = true
@@ -118,17 +181,18 @@ Sub OnApiResult(event As Object)
             ClearSavedSession()
             m.loginGroup.visible = true
             m.browseGroup.visible = false
-            m.loginError.text = resp.error
+            m.loginError.text = SafeStr(resp.error)
             m.btnUsername.setFocus(true)
         end if
     else if action = "authorize"
-        if resp.ok
+        if SafeBool(resp.ok)
             StartPlayback(resp.data, res.meta)
         else
-            errText = resp.error
+            errText = SafeStr(resp.error)
             if errText = "CANAL_SENHA_NECESSARIA" or errText = "CANAL_SENHA_INCORRETA"
                 PromptAdultChannelPassword(res.meta, errText = "CANAL_SENHA_INCORRETA")
             else
+                if errText = "" then errText = "Acesso negado para este conteúdo."
                 ShowAlert("Reprodução Bloqueada", errText)
             end if
         end if
@@ -144,7 +208,7 @@ Sub ClearSavedSession()
     reg.Delete("token")
     reg.Delete("username")
     reg.Flush()
-    m.headerStatus.text = "Roku TV · Acesso por Usuário e Senha"
+    m.headerStatus.text = "Roku OS · Acesso por Usuário e Senha"
     m.browseGroup.visible = false
     m.loginGroup.visible = true
     m.btnUsername.setFocus(true)
@@ -157,22 +221,53 @@ End Sub
 
 Sub OpenInputDialog(mode As String, title As String, initialText As String, isSecure As Boolean)
     m.dialogMode = mode
-    dlg = CreateObject("roSGNode", "KeyboardDialog")
-    dlg.title = title
-    dlg.text = initialText
-    dlg.buttons = ["Confirmar", "Cancelar"]
-    if isSecure and dlg.keyboard <> invalid and dlg.keyboard.textEditBox <> invalid
-        dlg.keyboard.textEditBox.secureMode = true
+    dlg = CreateObject("roSGNode", "StandardKeyboardDialog")
+    if dlg <> invalid
+        pal = BuildDarkDialogPalette()
+        if pal <> invalid then dlg.palette = pal
+        dlg.title = title
+        dlg.text = initialText
+        dlg.buttons = ["Confirmar", "Cancelar"]
+        if dlg.textEditBox <> invalid
+            dlg.textEditBox.secureMode = isSecure
+        end if
+    else
+        dlg = CreateObject("roSGNode", "KeyboardDialog")
+        dlg.title = title
+        dlg.text = initialText
+        dlg.buttons = ["Confirmar", "Cancelar"]
+        if isSecure and dlg.keyboard <> invalid and dlg.keyboard.textEditBox <> invalid
+            dlg.keyboard.textEditBox.secureMode = true
+        end if
     end if
+
     dlg.observeField("buttonSelected", "OnDialogButton")
+    dlg.observeField("wasClosed", "OnDialogWasClosed")
     m.top.dialog = dlg
+End Sub
+
+Sub OnDialogWasClosed(event As Object)
+    if SafeBool(event.getData())
+        RestoreFocusAfterDialog()
+    end if
+End Sub
+
+Sub RestoreFocusAfterDialog()
+    if m.dialogMode = "username"
+        m.btnUsername.setFocus(true)
+    else if m.dialogMode = "password"
+        m.btnPassword.setFocus(true)
+    else if m.dialogMode = "adult_pin"
+        m.contentList.setFocus(true)
+    end if
 End Sub
 
 Sub OnDialogButton(event As Object)
     dlg = m.top.dialog
     if dlg = invalid then return
-    idx = event.getData()
-    value = dlg.text
+    idx = SafeInt(event.getData())
+    value = SafeStr(dlg.text)
+    dlg.close = true
     m.top.dialog = invalid
 
     if idx = 0
@@ -197,12 +292,12 @@ Sub OnDialogButton(event As Object)
                 m.pendingChannelAuth.channel_password = value
                 ShowLoading(true, "Validando senha do canal...")
                 RunApiTask("authorize", m.pendingChannelAuth)
+            else
+                m.contentList.setFocus(true)
             end if
         end if
     else
-        if m.dialogMode = "adult_pin"
-            m.contentList.setFocus(true)
-        end if
+        RestoreFocusAfterDialog()
     end if
 End Sub
 
@@ -214,16 +309,33 @@ Sub PromptAdultChannelPassword(meta As Object, wrongPassword As Boolean)
 End Sub
 
 Sub ShowAlert(title As String, msg As String)
-    dlg = CreateObject("roSGNode", "Dialog")
-    dlg.title = title
-    dlg.message = msg
-    dlg.buttons = ["OK"]
+    dlg = CreateObject("roSGNode", "StandardMessageDialog")
+    if dlg <> invalid
+        pal = BuildDarkDialogPalette()
+        if pal <> invalid then dlg.palette = pal
+        dlg.title = title
+        dlg.message = [msg]
+        dlg.buttons = ["OK"]
+    else
+        dlg = CreateObject("roSGNode", "Dialog")
+        dlg.title = title
+        dlg.message = msg
+        dlg.buttons = ["OK"]
+    end if
     dlg.observeField("buttonSelected", "OnAlertClose")
     m.top.dialog = dlg
 End Sub
 
 Sub OnAlertClose()
-    m.top.dialog = invalid
+    if m.top.dialog <> invalid
+        m.top.dialog.close = true
+        m.top.dialog = invalid
+    end if
+    if m.browseGroup.visible
+        m.contentList.setFocus(true)
+    else
+        m.btnUsername.setFocus(true)
+    end if
 End Sub
 
 Sub OnEditUsername()
@@ -267,28 +379,28 @@ Sub SetCategoryTab(tabName As String)
     listContent = CreateObject("roSGNode", "ContentNode")
     m.currentItems = []
 
-    if tabName = "channels"
+    if tabName = "channels" and m.catalog.channels <> invalid
         m.listTitle.text = "Canais ao Vivo"
         for each ch in m.catalog.channels
-            label = ch.name
-            if ch.is_adult = true then label = label + " [+18]"
-            if ch.has_password = true then label = label + " [Senha]"
+            label = SafeStr(ch.name)
+            if SafeBool(ch.is_adult) then label = label + " [+18]"
+            if SafeBool(ch.has_password) then label = label + " [Senha]"
             node = listContent.createChild("ContentNode")
             node.title = label
             m.currentItems.push(ch)
         end for
-    else if tabName = "movies"
+    else if tabName = "movies" and m.catalog.movies <> invalid
         m.listTitle.text = "Filmes"
         for each mv in m.catalog.movies
             node = listContent.createChild("ContentNode")
-            node.title = mv.title
+            node.title = SafeStr(mv.title)
             m.currentItems.push(mv)
         end for
-    else
+    else if m.catalog.series <> invalid
         m.listTitle.text = "Séries"
         for each ser in m.catalog.series
             node = listContent.createChild("ContentNode")
-            node.title = ser.title
+            node.title = SafeStr(ser.title)
             m.currentItems.push(ser)
         end for
     end if
@@ -309,7 +421,7 @@ Sub SetCategoryTab(tabName As String)
 End Sub
 
 Sub OnContentFocused(event As Object)
-    idx = event.getData()
+    idx = SafeInt(event.getData())
     UpdateDetails(idx)
 End Sub
 
@@ -319,31 +431,31 @@ Sub UpdateDetails(idx As Integer)
     m.selectedItem = item
 
     if m.activeTab = "channels"
-        m.detailTitle.text = item.name
-        metaText = item.category
-        if item.is_adult = true then metaText = metaText + " · +18"
-        if item.has_password = true then metaText = metaText + " · Protegido por senha"
+        m.detailTitle.text = SafeStr(item.name)
+        metaText = SafeStr(item.category)
+        if SafeBool(item.is_adult) then metaText = metaText + " · +18"
+        if SafeBool(item.has_password) then metaText = metaText + " · Protegido por senha"
         m.detailMeta.text = metaText
-        m.detailDesc.text = item.description
-        m.detailPoster.uri = item.logo_url
+        m.detailDesc.text = SafeStr(item.description)
+        m.detailPoster.uri = ResolveMediaUrl(item.logo_url)
         m.episodesHeading.visible = false
         m.episodesList.visible = false
         m.btnPlaySelected.visible = true
         m.btnPlaySelected.text = "Assistir Canal"
     else if m.activeTab = "movies"
-        m.detailTitle.text = item.title
-        m.detailMeta.text = item.genre + " · " + item.release_year.ToStr() + " · " + item.rating + " · " + item.duration_minutes.ToStr() + " min"
-        m.detailDesc.text = item.description
-        m.detailPoster.uri = item.poster_url
+        m.detailTitle.text = SafeStr(item.title)
+        m.detailMeta.text = SafeStr(item.genre) + " · " + SafeStr(item.release_year) + " · " + SafeStr(item.rating) + " · " + SafeStr(item.duration_minutes) + " min"
+        m.detailDesc.text = SafeStr(item.description)
+        m.detailPoster.uri = ResolveMediaUrl(item.poster_url)
         m.episodesHeading.visible = false
         m.episodesList.visible = false
         m.btnPlaySelected.visible = true
         m.btnPlaySelected.text = "Assistir Filme"
     else
-        m.detailTitle.text = item.title
-        m.detailMeta.text = item.genre + " · " + item.release_year.ToStr() + " · " + item.rating
-        m.detailDesc.text = item.description
-        m.detailPoster.uri = item.poster_url
+        m.detailTitle.text = SafeStr(item.title)
+        m.detailMeta.text = SafeStr(item.genre) + " · " + SafeStr(item.release_year) + " · " + SafeStr(item.rating)
+        m.detailDesc.text = SafeStr(item.description)
+        m.detailPoster.uri = ResolveMediaUrl(item.poster_url)
         m.btnPlaySelected.visible = false
         PopulateEpisodes(item)
     end if
@@ -357,7 +469,7 @@ Sub PopulateEpisodes(seriesItem As Object)
             if sea.episodes <> invalid
                 for each ep in sea.episodes
                     node = epRoot.createChild("ContentNode")
-                    node.title = "T" + sea.season_number.ToStr() + " E" + ep.episode_number.ToStr() + " - " + ep.title
+                    node.title = "T" + SafeStr(sea.season_number) + " E" + SafeStr(ep.episode_number) + " - " + SafeStr(ep.title)
                     m.currentEpisodes.push({
                         episode: ep,
                         season: sea,
@@ -375,7 +487,7 @@ Sub PopulateEpisodes(seriesItem As Object)
 End Sub
 
 Sub OnContentSelected(event As Object)
-    idx = event.getData()
+    idx = SafeInt(event.getData())
     UpdateDetails(idx)
     if m.activeTab = "series"
         if m.currentEpisodes.count() > 0
@@ -387,7 +499,7 @@ Sub OnContentSelected(event As Object)
 End Sub
 
 Sub OnEpisodeSelected(event As Object)
-    idx = event.getData()
+    idx = SafeInt(event.getData())
     if idx < 0 or idx >= m.currentEpisodes.count() then return
     entry = m.currentEpisodes[idx]
     ep = entry.episode
@@ -396,13 +508,13 @@ Sub OnEpisodeSelected(event As Object)
 
     payload = {
         item_type: "episode",
-        item_id: ep.id,
-        series_id: ser.id,
-        season_id: sea.id,
-        episode_number: ep.episode_number,
-        title: ser.title + " - " + ep.title,
-        subtitle: "T" + sea.season_number.ToStr() + " E" + ep.episode_number.ToStr(),
-        poster_url: ser.poster_url
+        item_id: SafeStr(ep.id),
+        series_id: SafeStr(ser.id),
+        season_id: SafeStr(sea.id),
+        episode_number: SafeInt(ep.episode_number),
+        title: SafeStr(ser.title) + " - " + SafeStr(ep.title),
+        subtitle: "T" + SafeStr(sea.season_number) + " E" + SafeStr(ep.episode_number),
+        poster_url: SafeStr(ser.poster_url)
     }
     ShowLoading(true, "Autorizando episódio...")
     RunApiTask("authorize", payload)
@@ -413,12 +525,12 @@ Sub OnPlaySelected()
     if m.activeTab = "channels"
         payload = {
             item_type: "channel",
-            item_id: m.selectedItem.id,
-            title: m.selectedItem.name,
-            subtitle: m.selectedItem.category,
-            poster_url: m.selectedItem.logo_url
+            item_id: SafeStr(m.selectedItem.id),
+            title: SafeStr(m.selectedItem.name),
+            subtitle: SafeStr(m.selectedItem.category),
+            poster_url: SafeStr(m.selectedItem.logo_url)
         }
-        if m.selectedItem.has_password = true
+        if SafeBool(m.selectedItem.has_password)
             PromptAdultChannelPassword(payload, false)
         else
             ShowLoading(true, "Conectando ao canal...")
@@ -427,10 +539,10 @@ Sub OnPlaySelected()
     else if m.activeTab = "movies"
         payload = {
             item_type: "movie",
-            item_id: m.selectedItem.id,
-            title: m.selectedItem.title,
-            subtitle: m.selectedItem.genre,
-            poster_url: m.selectedItem.poster_url
+            item_id: SafeStr(m.selectedItem.id),
+            title: SafeStr(m.selectedItem.title),
+            subtitle: SafeStr(m.selectedItem.genre),
+            poster_url: SafeStr(m.selectedItem.poster_url)
         }
         ShowLoading(true, "Carregando filme...")
         RunApiTask("authorize", payload)
@@ -439,17 +551,26 @@ End Sub
 
 Sub StartPlayback(authData As Object, meta As Object)
     m.currentPlayingMeta = meta
-    m.currentPlayingMeta.stream_url = authData.stream_url
+    streamUrl = SafeStr(authData.stream_url)
+    m.currentPlayingMeta.stream_url = streamUrl
 
     vidContent = CreateObject("roSGNode", "ContentNode")
-    vidContent.url = authData.stream_url
-    vidContent.title = authData.title
-    if Instr(1, LCase(authData.stream_url), ".mp4") > 0
+    vidContent.url = streamUrl
+    vidContent.title = SafeStr(authData.title)
+    vidContent.HttpHeaders = ["User-Agent: Mozilla/5.0 (Roku; U; RokuOS)"]
+
+    lowerUrl = LCase(streamUrl)
+    if Instr(1, lowerUrl, ".mp4") > 0 or Instr(1, lowerUrl, ".m4v") > 0
         vidContent.streamFormat = "mp4"
+    else if Instr(1, lowerUrl, ".mkv") > 0
+        vidContent.streamFormat = "mkv"
+    else if Instr(1, lowerUrl, ".ts") > 0 and Instr(1, lowerUrl, ".m3u8") = 0
+        vidContent.streamFormat = "ts"
     else
         vidContent.streamFormat = "hls"
     end if
-    if authData.is_live = true then vidContent.live = true
+
+    if SafeBool(authData.is_live) then vidContent.live = true
 
     m.videoPlayer.content = vidContent
     m.videoPlayer.visible = true
@@ -458,22 +579,22 @@ Sub StartPlayback(authData As Object, meta As Object)
 End Sub
 
 Sub StopPlayback()
-    pos = Int(m.videoPlayer.position)
-    dur = Int(m.videoPlayer.duration)
+    pos = SafeInt(m.videoPlayer.position)
+    dur = SafeInt(m.videoPlayer.duration)
     m.videoPlayer.control = "stop"
     m.videoPlayer.visible = false
 
     if m.currentPlayingMeta <> invalid
         RunApiTask("history", {
-            item_type: m.currentPlayingMeta.item_type,
-            item_id: m.currentPlayingMeta.item_id,
-            title: m.currentPlayingMeta.title,
-            subtitle: m.currentPlayingMeta.subtitle,
-            poster_url: m.currentPlayingMeta.poster_url,
-            stream_url: m.currentPlayingMeta.stream_url,
-            series_id: m.currentPlayingMeta.series_id,
-            season_id: m.currentPlayingMeta.season_id,
-            episode_number: m.currentPlayingMeta.episode_number,
+            item_type: SafeStr(m.currentPlayingMeta.item_type),
+            item_id: SafeStr(m.currentPlayingMeta.item_id),
+            title: SafeStr(m.currentPlayingMeta.title),
+            subtitle: SafeStr(m.currentPlayingMeta.subtitle),
+            poster_url: SafeStr(m.currentPlayingMeta.poster_url),
+            stream_url: SafeStr(m.currentPlayingMeta.stream_url),
+            series_id: SafeStr(m.currentPlayingMeta.series_id),
+            season_id: SafeStr(m.currentPlayingMeta.season_id),
+            episode_number: SafeInt(m.currentPlayingMeta.episode_number),
             progress_seconds: pos,
             duration_seconds: dur,
             completed: (dur > 0 and pos >= dur - 15)
@@ -489,13 +610,13 @@ Sub StopPlayback()
 End Sub
 
 Sub OnVideoStateChanged(event As Object)
-    st = event.getData()
+    st = SafeStr(event.getData())
     if st = "finished"
         StopPlayback()
     else if st = "error"
-        errMsg = m.videoPlayer.errorMsg
+        errMsg = SafeStr(m.videoPlayer.errorMsg)
         StopPlayback()
-        if errMsg = "" or errMsg = invalid then errMsg = "Stream incompatível ou offline."
+        if errMsg = "" then errMsg = "Stream incompatível ou offline."
         ShowAlert("Erro na Reprodução", errMsg)
     end if
 End Sub
@@ -508,20 +629,20 @@ Function OnKeyEvent(key As String, press As Boolean) As Boolean
             StopPlayback()
             return true
         else if key = "OK" or key = "play"
-            if m.videoPlayer.state = "playing"
+            if SafeStr(m.videoPlayer.state) = "playing"
                 m.videoPlayer.control = "pause"
             else
                 m.videoPlayer.control = "play"
             end if
             return true
-        else if key = "right"
-            if m.currentPlayingMeta <> invalid and m.currentPlayingMeta.item_type <> "channel"
-                m.videoPlayer.seek = m.videoPlayer.position + 10
+        else if key = "right" or key = "fastforward"
+            if m.currentPlayingMeta <> invalid and SafeStr(m.currentPlayingMeta.item_type) <> "channel"
+                m.videoPlayer.seek = SafeInt(m.videoPlayer.position) + 10
             end if
             return true
-        else if key = "left"
-            if m.currentPlayingMeta <> invalid and m.currentPlayingMeta.item_type <> "channel"
-                nextPos = m.videoPlayer.position - 10
+        else if key = "left" or key = "rewind"
+            if m.currentPlayingMeta <> invalid and SafeStr(m.currentPlayingMeta.item_type) <> "channel"
+                nextPos = SafeInt(m.videoPlayer.position) - 10
                 if nextPos < 0 then nextPos = 0
                 m.videoPlayer.seek = nextPos
             end if
@@ -531,9 +652,11 @@ Function OnKeyEvent(key As String, press As Boolean) As Boolean
     end if
 
     if m.browseGroup.visible
-        if key = "up" and (m.contentList.hasFocus() or m.btnPlaySelected.hasFocus())
-            m.btnTabChannels.setFocus(true)
-            return true
+        if key = "up"
+            if m.btnPlaySelected.hasFocus() or (m.contentList.hasFocus() and SafeInt(m.contentList.itemFocused) <= 0)
+                m.btnTabChannels.setFocus(true)
+                return true
+            end if
         else if key = "down" and (m.btnTabChannels.hasFocus() or m.btnTabMovies.hasFocus() or m.btnTabSeries.hasFocus() or m.btnLogout.hasFocus())
             m.contentList.setFocus(true)
             return true

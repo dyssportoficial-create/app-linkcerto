@@ -8,13 +8,26 @@ Function BuildUrl(path As String) As String
     return base + path
 End Function
 
+Function SafeDeviceStr(val As Dynamic, fallback As String) As String
+    if val = invalid then return fallback
+    t = type(val)
+    if t = "String" or t = "roString"
+        s = val.Trim()
+        if s <> "" then return s
+    end if
+    return fallback
+End Function
+
 Function ExecuteHttp(method As String, path As String, bodyObj As Dynamic, token As String) As Object
     urlTransfer = CreateObject("roUrlTransfer")
     urlTransfer.SetCertificatesFile("common:/certs/ca-bundle.crt")
     urlTransfer.InitClientCertificates()
+    urlTransfer.EnablePeerVerification(true)
+    urlTransfer.EnableHostVerification(true)
     urlTransfer.SetUrl(BuildUrl(path))
     urlTransfer.AddHeader("Content-Type", "application/json")
     urlTransfer.AddHeader("Accept", "application/json")
+    urlTransfer.AddHeader("User-Agent", "LINKCERTO-RokuOS/1.0")
     if token <> ""
         urlTransfer.AddHeader("Authorization", "Bearer " + token)
     end if
@@ -25,10 +38,12 @@ Function ExecuteHttp(method As String, path As String, bodyObj As Dynamic, token
 
     started = false
     if method = "POST"
+        urlTransfer.SetRequest("POST")
         jsonBody = "{}"
         if bodyObj <> invalid then jsonBody = FormatJson(bodyObj)
         started = urlTransfer.AsyncPostFromString(jsonBody)
     else
+        urlTransfer.SetRequest("GET")
         started = urlTransfer.AsyncGetToString()
     end if
 
@@ -53,7 +68,7 @@ Function ExecuteHttp(method As String, path As String, bodyObj As Dynamic, token
         return { ok: true, status: code, data: parsed }
     end if
 
-    errMsg = "Erro HTTP " + code.ToStr()
+    errMsg = "Erro HTTP " + Str(code).Trim()
     if parsed <> invalid and parsed.DoesExist("error") and parsed.error <> invalid
         errMsg = parsed.error
     end if
@@ -68,8 +83,10 @@ Sub ExecuteRequest()
 
     if action = "login"
         devInfo = CreateObject("roDeviceInfo")
-        deviceId = "roku_" + devInfo.GetChannelClientId()
-        deviceName = "Roku TV " + devInfo.GetModelDisplayName()
+        clientId = SafeDeviceStr(devInfo.GetChannelClientId(), "default")
+        modelName = SafeDeviceStr(devInfo.GetModelDisplayName(), "Roku OS")
+        deviceId = "roku_" + clientId
+        deviceName = "Roku TV " + modelName
         body = {
             username: payload.username,
             password: payload.password,

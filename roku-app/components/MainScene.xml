@@ -1,0 +1,71 @@
+<?xml version="1.0" encoding="utf-8" ?>
+<component name="MainScene" extends="Scene">
+  <script type="text/brightscript" uri="pkg:/components/MainScene.brs" />
+
+  <children>
+    <!-- Background -->
+    <Rectangle id="bgRect" width="1920" height="1080" color="#060D1AFF" />
+    <Rectangle id="topAccent" width="1920" height="6" color="#F97316FF" />
+
+    <!-- Header -->
+    <Group id="headerGroup" translation="[80, 40]">
+      <Label id="brandTitle" text="LINKCERTO TV HD" font="font:LargeBoldSystemFont" color="#FFFFFFFF" />
+      <Label id="headerStatus" translation="[0, 48]" text="Roku TV · Acesso por Usuário e Senha" font="font:SmallSystemFont" color="#94A3B8FF" />
+    </Group>
+
+    <!-- LOGIN PANEL -->
+    <Group id="loginGroup" translation="[460, 220]" visible="true">
+      <Rectangle width="1000" height="620" color="#0A162BFF" />
+      <Rectangle width="1000" height="3" color="#1E3B68FF" />
+      <Label translation="[70, 56]" text="Acessar Plataforma na Roku TV" font="font:LargeBoldSystemFont" color="#FFFFFFFF" />
+      <Label translation="[70, 108]" text="Entre com o usuário e a senha cadastrados pelo administrador." font="font:SmallSystemFont" color="#94A3B8FF" />
+
+      <Label id="loginError" translation="[70, 160]" width="860" wrap="true" text="" font="font:SmallSystemFont" color="#FCA5A5FF" />
+
+      <Button id="btnUsername" translation="[70, 220]" minWidth="860" text="Usuário: (clique OK para digitar)" />
+      <Button id="btnPassword" translation="[70, 310]" minWidth="860" text="Senha: (clique OK para digitar)" />
+      <Button id="btnSubmitLogin" translation="[70, 420]" minWidth="860" text="Entrar na TV" />
+
+      <Label translation="[70, 520]" text="Dica: use as setas do controle Roku e OK para digitar." font="font:SmallSystemFont" color="#64748BFF" />
+    </Group>
+
+    <!-- BROWSE PANEL -->
+    <Group id="browseGroup" translation="[80, 140]" visible="false">
+      <!-- Category Buttons -->
+      <Group id="navRow" translation="[0, 0]">
+        <Button id="btnTabChannels" translation="[0, 0]" minWidth="240" text="Canais ao Vivo" />
+        <Button id="btnTabMovies" translation="[260, 0]" minWidth="220" text="Filmes" />
+        <Button id="btnTabSeries" translation="[500, 0]" minWidth="220" text="Séries" />
+        <Button id="btnLogout" translation="[1520, 0]" minWidth="220" text="Sair" />
+      </Group>
+
+      <!-- Left Item List -->
+      <Rectangle translation="[0, 90]" width="680" height="780" color="#0A162BFF" />
+      <Label id="listTitle" translation="[28, 112]" text="Canais ao Vivo" font="font:MediumBoldSystemFont" color="#F97316FF" />
+      <LabelList id="contentList" translation="[24, 165]" itemSize="[632, 64]" numRows="10" color="#E2E8F0FF" focusedColor="#FFFFFFFF" focusFootprintBitmapUri="" />
+
+      <!-- Right Details & Episodes -->
+      <Rectangle translation="[720, 90]" width="1040" height="780" color="#0A162BFF" />
+      <Poster id="detailPoster" translation="[760, 130]" width="320" height="440" loadDisplayMode="scaleToFit" />
+
+      <Label id="detailTitle" translation="[1120, 130]" width="600" wrap="true" text="Selecione um título" font="font:LargeBoldSystemFont" color="#FFFFFFFF" />
+      <Label id="detailMeta" translation="[1120, 230]" width="600" wrap="true" text="" font="font:SmallSystemFont" color="#F97316FF" />
+      <Label id="detailDesc" translation="[1120, 280]" width="600" height="240" wrap="true" text="" font="font:SmallSystemFont" color="#CBD5E1FF" />
+
+      <Button id="btnPlaySelected" translation="[1120, 540]" minWidth="360" text="Assistir Agora" visible="true" />
+
+      <!-- Series Episodes List -->
+      <Label id="episodesHeading" translation="[760, 595]" text="Episódios disponíveis:" font="font:SmallBoldSystemFont" color="#F97316FF" visible="false" />
+      <LabelList id="episodesList" translation="[760, 635]" itemSize="[960, 54]" numRows="4" color="#E2E8F0FF" focusedColor="#FFFFFFFF" visible="false" />
+    </Group>
+
+    <!-- FULLSCREEN VIDEO PLAYER -->
+    <Video id="videoPlayer" width="1920" height="1080" visible="false" />
+
+    <!-- LOADING OVERLAY -->
+    <Group id="loadingGroup" translation="[660, 480]" visible="false">
+      <Rectangle width="600" height="120" color="#040914E6" />
+      <Label id="loadingLabel" translation="[40, 42]" width="520" horizAlign="center" text="Carregando..." font="font:MediumBoldSystemFont" color="#FFFFFFFF" />
+    </Group>
+  </children>
+</component>

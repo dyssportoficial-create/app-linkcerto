@@ -2,7 +2,9 @@ import JSZip from 'jszip';
 import {
   Activity,
   Ban,
+  Check,
   CheckCircle2,
+  Copy,
   Download,
   Edit3,
   FileText,
@@ -168,6 +170,8 @@ export const AdminPanel: React.FC<AdminPanelProps> = ({
   });
 
   const [downloadingAndroid, setDownloadingAndroid] = useState(false);
+  const [downloadingRoku, setDownloadingRoku] = useState(false);
+  const [copiedM3u, setCopiedM3u] = useState(false);
   const [securityModalOpen, setSecurityModalOpen] = useState(false);
   const [securityForm, setSecurityForm] = useState({
     username: adminUsername,
@@ -452,6 +456,60 @@ export const AdminPanel: React.FC<AdminPanelProps> = ({
     }
   };
 
+  const handleDownloadRokuZip = async () => {
+    setDownloadingRoku(true);
+    try {
+      const res = await apiFetch('/api/admin/roku-bundle');
+      if (!res.ok) {
+        showToast('err', 'Falha ao empacotar canal Roku TV.');
+        return;
+      }
+      const data = (await res.json()) as {
+        files: Array<{ path: string; content: string; encoding?: 'utf8' | 'base64' }>;
+      };
+      const zip = new JSZip();
+      const liveOrigin = window.location.origin;
+      for (const file of data.files) {
+        if (file.encoding === 'base64') {
+          zip.file(file.path, file.content, { base64: true });
+        } else {
+          const content =
+            file.path === 'source/Config.brs'
+              ? file.content.replace('https://seu-servidor-linkcerto.com', liveOrigin)
+              : file.content;
+          zip.file(file.path, content);
+        }
+      }
+      const blob = await zip.generateAsync({ type: 'blob' });
+      const url = URL.createObjectURL(blob);
+      const a = document.createElement('a');
+      a.href = url;
+      a.download = 'LINKCERTO-TV-HD-Roku.zip';
+      document.body.appendChild(a);
+      a.click();
+      a.remove();
+      URL.revokeObjectURL(url);
+      showToast('ok', 'Pacote Roku TV (BrightScript / SceneGraph) baixado.');
+    } catch {
+      showToast('err', 'Erro ao gerar ZIP da Roku TV.');
+    } finally {
+      setDownloadingRoku(false);
+    }
+  };
+
+  const rokuM3uTemplate = `${window.location.origin}/api/tv/m3u?username=USUARIO&password=SENHA`;
+
+  const handleCopyRokuM3u = async () => {
+    try {
+      await navigator.clipboard.writeText(rokuM3uTemplate);
+      setCopiedM3u(true);
+      window.setTimeout(() => setCopiedM3u(false), 2500);
+      showToast('ok', 'Link M3U8 para Roku TV copiado.');
+    } catch {
+      showToast('err', 'Não foi possível copiar o link.');
+    }
+  };
+
   const sidebarItems: Array<{ id: AdminTab; label: string; icon: React.ComponentType<{ className?: string }> }> = [
     { id: 'dashboard', label: 'Dashboard', icon: LayoutDashboard },
     { id: 'users', label: 'Usuários e Acesso', icon: Users },
@@ -459,7 +517,7 @@ export const AdminPanel: React.FC<AdminPanelProps> = ({
     { id: 'movies', label: 'Filmes VOD', icon: Film },
     { id: 'series', label: 'Séries e Episódios', icon: Tv },
     { id: 'logs', label: 'Logs de Atividade', icon: Activity },
-    { id: 'android', label: 'Android APK & Manuais', icon: Smartphone },
+    { id: 'android', label: 'Apps TV (Roku & Android)', icon: Smartphone },
   ];
 
   return (
@@ -1315,9 +1373,68 @@ export const AdminPanel: React.FC<AdminPanelProps> = ({
             </div>
           )}
 
-          {/* ==================== ANDROID APK & MANUAIS ==================== */}
+          {/* ==================== APPS TV (ROKU TV & ANDROID APK) ==================== */}
           {tab === 'android' && (
             <div className="max-w-4xl flex flex-col gap-6">
+              {/* ROKU TV */}
+              <div className="rounded-2xl bg-[#0A162B] border border-[#183159] p-6">
+                <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-4">
+                  <div>
+                    <h2 className="font-display text-xl font-bold text-white">
+                      Aplicativo Nativo Roku TV (BrightScript &amp; SceneGraph)
+                    </h2>
+                    <p className="mt-1 text-sm text-slate-400">
+                      Canal completo para Roku TV e Roku Express com controle remoto, login por usuário/senha, player HLS (.m3u8) nativo e bloqueio por senha em canais +18.
+                    </p>
+                  </div>
+                  <button
+                    type="button"
+                    disabled={downloadingRoku}
+                    onClick={handleDownloadRokuZip}
+                    className="flex items-center gap-2 rounded-lg bg-[#F97316] px-5 py-3 text-xs font-semibold text-white hover:bg-[#EA580C] disabled:opacity-60 whitespace-nowrap shrink-0"
+                  >
+                    <Download className="h-4 w-4" />
+                    <span>{downloadingRoku ? 'Gerando ZIP Roku...' : 'Baixar Canal Roku TV (.ZIP)'}</span>
+                  </button>
+                </div>
+
+                <div className="mt-5 grid grid-cols-1 md:grid-cols-2 gap-4">
+                  <div className="rounded-xl bg-[#060D1A] border border-[#14294A] p-4">
+                    <p className="text-xs font-semibold text-white mb-2">
+                      Como instalar o canal nativo na Roku TV
+                    </p>
+                    <ol className="list-decimal list-inside space-y-1.5 text-xs text-slate-300 leading-relaxed">
+                      <li>No controle Roku pressione: <strong>Home 3x, Cima 2x, Direita, Esquerda, Direita, Esquerda, Direita</strong>.</li>
+                      <li>Ative o <strong>Modo Desenvolvedor</strong>, reinicie a TV e anote o IP exibido.</li>
+                      <li>No navegador do celular/PC acesse <span className="font-mono-tabular text-[#F97316]">http://IP-DA-ROKU</span> e envie o <span className="font-mono-tabular text-white">.ZIP</span> baixado.</li>
+                    </ol>
+                  </div>
+
+                  <div className="rounded-xl bg-[#060D1A] border border-[#14294A] p-4 flex flex-col justify-between gap-3">
+                    <div>
+                      <p className="text-xs font-semibold text-white mb-1">
+                        Alternativa rápida: URL M3U8 para Players da Roku Store
+                      </p>
+                      <p className="text-[11px] text-slate-400 mb-2">
+                        Compatível com IPTV Smarters, M3U Playlist Player e OttPlayer na Roku TV (substitua USUARIO e SENHA):
+                      </p>
+                      <code className="block rounded-lg bg-[#0A162B] border border-[#183159] px-3 py-2 font-mono-tabular text-[11px] text-[#F97316] break-all">
+                        {rokuM3uTemplate}
+                      </code>
+                    </div>
+                    <button
+                      type="button"
+                      onClick={handleCopyRokuM3u}
+                      className="self-start flex items-center gap-1.5 rounded-lg bg-[#0D1E3A] border border-[#1E3B68] px-3 py-1.5 text-[11px] font-semibold text-slate-200 hover:border-[#F97316] transition-colors"
+                    >
+                      {copiedM3u ? <Check className="h-3.5 w-3.5 text-emerald-400" /> : <Copy className="h-3.5 w-3.5 text-[#F97316]" />}
+                      <span>{copiedM3u ? 'Link copiado' : 'Copiar modelo M3U8'}</span>
+                    </button>
+                  </div>
+                </div>
+              </div>
+
+              {/* ANDROID TV */}
               <div className="rounded-2xl bg-[#0A162B] border border-[#183159] p-6">
                 <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-4">
                   <div>
@@ -1332,15 +1449,15 @@ export const AdminPanel: React.FC<AdminPanelProps> = ({
                     type="button"
                     disabled={downloadingAndroid}
                     onClick={handleDownloadAndroidZip}
-                    className="flex items-center gap-2 rounded-lg bg-[#F97316] px-5 py-3 text-xs font-semibold text-white hover:bg-[#EA580C] disabled:opacity-60 whitespace-nowrap shrink-0"
+                    className="flex items-center gap-2 rounded-lg bg-[#0D1E3A] border border-[#F97316] px-5 py-3 text-xs font-semibold text-white hover:bg-[#132C54] disabled:opacity-60 whitespace-nowrap shrink-0"
                   >
-                    <Download className="h-4 w-4" />
+                    <Download className="h-4 w-4 text-[#F97316]" />
                     <span>{downloadingAndroid ? 'Gerando ZIP...' : 'Baixar Projeto Android (.ZIP)'}</span>
                   </button>
                 </div>
 
                 <div className="mt-5 rounded-xl bg-[#060D1A] border border-[#14294A] p-4">
-                  <p className="text-xs text-slate-400 mb-1">URL base configurada automaticamente no ZIP (build.gradle.kts — API_BASE_URL):</p>
+                  <p className="text-xs text-slate-400 mb-1">URL base configurada automaticamente nos pacotes TV:</p>
                   <code className="font-mono-tabular text-xs text-[#F97316] break-all">
                     {window.location.origin}/
                   </code>
@@ -1352,7 +1469,7 @@ export const AdminPanel: React.FC<AdminPanelProps> = ({
                   <div className="flex items-center gap-2.5 mb-3">
                     <FileText className="h-5 w-5 text-[#F97316]" />
                     <h3 className="font-display text-base font-bold text-white">
-                      Como gerar o APK de instalação
+                      Como gerar o APK Android
                     </h3>
                   </div>
                   <ol className="list-decimal list-inside space-y-2 text-xs text-slate-300 leading-relaxed">
@@ -1367,13 +1484,13 @@ export const AdminPanel: React.FC<AdminPanelProps> = ({
                   <div className="flex items-center gap-2.5 mb-3">
                     <CheckCircle2 className="h-5 w-5 text-[#F97316]" />
                     <h3 className="font-display text-base font-bold text-white">
-                      Fluxo de Liberação do Play
+                      Fluxo de Liberação do Play (Roku TV &amp; Android)
                     </h3>
                   </div>
                   <ul className="space-y-2 text-xs text-slate-300 leading-relaxed">
                     <li>1. Crie o assinante em <strong>Usuários e Acesso</strong> definindo login, senha, validade e limite de telas no Firestore.</li>
-                    <li>2. Cada assinante entra diretamente com o usuário e a senha criados no painel, validando o acesso e cada reprodução nas regras do Firestore.</li>
-                    <li>3. Se a conta vencer ou for bloqueada no painel, as regras do Firestore bloqueiam o catálogo e a reprodução imediatamente.</li>
+                    <li>2. Na Roku TV ou Android TV, o assinante entra diretamente com usuário e senha criados no painel, registrando a sessão da TV automaticamente.</li>
+                    <li>3. Se a conta vencer, atingir o limite de telas ou tiver a sessão revogada, a reprodução é bloqueada imediatamente.</li>
                   </ul>
                 </div>
               </div>

@@ -11,9 +11,10 @@ interface UserLoginScreenProps {
 }
 
 const DEVICE_PRESETS = [
-  { id: 'android-tv', label: 'Android TV / Smart TV', icon: Tv },
-  { id: 'tv-box', label: 'TV Box Android', icon: Monitor },
-  { id: 'android-mobile', label: 'Celular Android / Web', icon: Smartphone },
+  { id: 'roku-tv', label: 'Roku TV / Roku Express', shortLabel: 'Roku TV', icon: Tv },
+  { id: 'android-tv', label: 'Android TV / Smart TV', shortLabel: 'Android TV', icon: Tv },
+  { id: 'tv-box', label: 'TV Box Android', shortLabel: 'TV Box', icon: Monitor },
+  { id: 'android-mobile', label: 'Celular Android / Web', shortLabel: 'Celular', icon: Smartphone },
 ];
 
 export const UserLoginScreen: React.FC<UserLoginScreenProps> = ({
@@ -167,7 +168,7 @@ export const UserLoginScreen: React.FC<UserLoginScreenProps> = ({
                 <span className="block text-xs font-medium text-slate-300 mb-1.5">
                   Perfil do Dispositivo
                 </span>
-                <div className="grid grid-cols-3 gap-2">
+                <div className="grid grid-cols-2 sm:grid-cols-4 gap-2">
                   {DEVICE_PRESETS.map((preset) => {
                     const Icon = preset.icon;
                     const active = devicePreset === preset.id;
@@ -183,9 +184,7 @@ export const UserLoginScreen: React.FC<UserLoginScreenProps> = ({
                         }`}
                       >
                         <Icon className={`h-4 w-4 ${active ? 'text-[#F97316]' : 'text-slate-400'}`} />
-                        <span className="truncate w-full text-center">
-                          {preset.id === 'android-tv' ? 'Android TV' : preset.id === 'tv-box' ? 'TV Box' : 'Celular'}
-                        </span>
+                        <span className="truncate w-full text-center">{preset.shortLabel}</span>
                       </button>
                     );
                   })}

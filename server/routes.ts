@@ -6,6 +6,16 @@ import { createRequire } from 'node:module';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { hashPassword, hashToken, validateMediaUrl, verifyPassword } from './security';
+import {
+  TvApiError,
+  tvAuthorizePlayback,
+  tvFetchCatalog,
+  tvGenerateM3uPlaylist,
+  tvLoginSubscriber,
+  tvLogoutSession,
+  tvSaveWatchHistory,
+  validateTvBearerSession,
+} from './firestoreBridge';
 
 const __filename = fileURLToPath(import.meta.url);
 const __dirname = path.dirname(__filename);
@@ -282,6 +292,157 @@ export function createApiRouter(): express.Router {
       if (fs.existsSync(mPath)) {
         files.push({ path: manual, content: fs.readFileSync(mPath, 'utf8') });
       }
+    }
+
+    res.json({ files });
+  });
+
+  // ==================== ROKU TV & ANDROID TV API (FIRESTORE BRIDGE) ====================
+  function sendTvError(res: Response, err: unknown) {
+    if (err instanceof TvApiError) {
+      res.status(err.statusCode).json({ error: err.message });
+      return;
+    }
+    console.error('TV API error:', err);
+    res.status(500).json({ error: 'Erro interno ao processar requisição da TV.' });
+  }
+
+  router.post('/auth/login', async (req, res) => {
+    try {
+      const username = typeof req.body?.username === 'string' ? req.body.username : '';
+      const password = typeof req.body?.password === 'string' ? req.body.password : '';
+      const deviceId = typeof req.body?.device_id === 'string' ? req.body.device_id : 'roku_tv';
+      const deviceName = typeof req.body?.device_name === 'string' ? req.body.device_name : 'Roku TV';
+      const payload = await tvLoginSubscriber(username, password, deviceId, deviceName);
+      res.json(payload);
+    } catch (err) {
+      sendTvError(res, err);
+    }
+  });
+
+  router.post('/auth/logout', async (req, res) => {
+    await tvLogoutSession(req.headers.authorization);
+    res.json({ ok: true });
+  });
+
+  router.get('/app/catalog', async (req, res) => {
+    try {
+      const sess = await validateTvBearerSession(req.headers.authorization);
+      const catalog = await tvFetchCatalog(sess.subscriberId);
+      res.json(catalog);
+    } catch (err) {
+      sendTvError(res, err);
+    }
+  });
+
+  router.post('/playback/authorize', async (req, res) => {
+    try {
+      const sess = await validateTvBearerSession(req.headers.authorization);
+      const itemType = req.body?.item_type;
+      const itemId = typeof req.body?.item_id === 'string' ? req.body.item_id : '';
+      if (itemType !== 'channel' && itemType !== 'movie' && itemType !== 'episode') {
+        res.status(400).json({ error: 'Tipo de mídia inválido.' });
+        return;
+      }
+      const result = await tvAuthorizePlayback(sess, {
+        item_type: itemType,
+        item_id: itemId,
+        series_id: typeof req.body?.series_id === 'string' ? req.body.series_id : undefined,
+        season_id: typeof req.body?.season_id === 'string' ? req.body.season_id : undefined,
+        channel_password:
+          typeof req.body?.channel_password === 'string' ? req.body.channel_password : undefined,
+      });
+      res.json(result);
+    } catch (err) {
+      sendTvError(res, err);
+    }
+  });
+
+  router.post('/app/history', async (req, res) => {
+    try {
+      const sess = await validateTvBearerSession(req.headers.authorization);
+      const itemType = req.body?.item_type;
+      const itemId = typeof req.body?.item_id === 'string' ? req.body.item_id : '';
+      if ((itemType !== 'channel' && itemType !== 'movie' && itemType !== 'episode') || !itemId) {
+        res.status(400).json({ error: 'Dados de histórico inválidos.' });
+        return;
+      }
+      await tvSaveWatchHistory(sess.subscriberId, {
+        item_type: itemType,
+        item_id: itemId,
+        title: typeof req.body?.title === 'string' ? req.body.title : '',
+        subtitle: typeof req.body?.subtitle === 'string' ? req.body.subtitle : '',
+        poster_url: typeof req.body?.poster_url === 'string' ? req.body.poster_url : '',
+        stream_url: typeof req.body?.stream_url === 'string' ? req.body.stream_url : '',
+        series_id: typeof req.body?.series_id === 'string' ? req.body.series_id : '',
+        season_id: typeof req.body?.season_id === 'string' ? req.body.season_id : '',
+        episode_number: Number(req.body?.episode_number) || 0,
+        progress_seconds: Number(req.body?.progress_seconds) || 0,
+        duration_seconds: Number(req.body?.duration_seconds) || 0,
+        completed: Boolean(req.body?.completed),
+      });
+      res.json({ ok: true });
+    } catch (err) {
+      sendTvError(res, err);
+    }
+  });
+
+  async function handleM3uRequest(req: Request, res: Response) {
+    try {
+      const username = typeof req.query.username === 'string' ? req.query.username : '';
+      const password = typeof req.query.password === 'string' ? req.query.password : '';
+      const channelPassword =
+        typeof req.query.channel_password === 'string' ? req.query.channel_password : '';
+      const playlist = await tvGenerateM3uPlaylist(username, password, channelPassword);
+      res.setHeader('Content-Type', 'audio/x-mpegurl; charset=utf-8');
+      res.setHeader('Content-Disposition', 'inline; filename="linkcerto-tv.m3u"');
+      res.send(playlist);
+    } catch (err) {
+      if (err instanceof TvApiError) {
+        res.status(err.statusCode).json({ error: err.message });
+        return;
+      }
+      res.status(500).json({ error: 'Falha ao gerar lista M3U para TV.' });
+    }
+  }
+
+  router.get('/tv/m3u', handleM3uRequest);
+  router.get('/tv/playlist.m3u', handleM3uRequest);
+
+  // ==================== ROKU TV SOURCE BUNDLE EXPORT ====================
+  router.get('/admin/roku-bundle', requireFirebaseAdmin, (_req, res) => {
+    const rootDir = resolveProjectRoot();
+    const rokuDir = path.resolve(rootDir, 'roku-app');
+    const files: Array<{ path: string; content: string; encoding: 'utf8' | 'base64' }> = [];
+
+    function walk(currentDir: string) {
+      if (!fs.existsSync(currentDir)) return;
+      const entries = fs.readdirSync(currentDir, { withFileTypes: true });
+      for (const entry of entries) {
+        const fullPath = path.join(currentDir, entry.name);
+        if (entry.isDirectory()) {
+          walk(fullPath);
+        } else if (entry.isFile()) {
+          // Roku sideloading requires manifest, source/, components/, images/ directly at ZIP root
+          const relPath = path.relative(rokuDir, fullPath).replace(/\\/g, '/');
+          const isBinary = /\.(png|jpg|jpeg|webp)$/i.test(entry.name);
+          files.push({
+            path: relPath,
+            content: fs.readFileSync(fullPath, isBinary ? 'base64' : 'utf8'),
+            encoding: isBinary ? 'base64' : 'utf8',
+          });
+        }
+      }
+    }
+
+    walk(rokuDir);
+    const manualPath = path.resolve(rootDir, 'MANUAL_ROKU_TV.md');
+    if (fs.existsSync(manualPath)) {
+      files.push({
+        path: 'MANUAL_ROKU_TV.md',
+        content: fs.readFileSync(manualPath, 'utf8'),
+        encoding: 'utf8',
+      });
     }
 
     res.json({ files });

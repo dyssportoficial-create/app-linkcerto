@@ -62,7 +62,7 @@ import type {
 import { BrandMark } from './BrandMark';
 import { useFirebase } from './FirebaseProvider';
 
-type AdminTab = 'dashboard' | 'users' | 'channels' | 'movies' | 'series' | 'logs' | 'android';
+type AdminTab = 'dashboard' | 'users' | 'channels' | 'movies' | 'series' | 'logs' | 'roku' | 'android';
 
 interface AdminPanelProps {
   adminUsername: string;
@@ -459,27 +459,49 @@ export const AdminPanel: React.FC<AdminPanelProps> = ({
   const handleDownloadRokuZip = async () => {
     setDownloadingRoku(true);
     try {
-      const res = await apiFetch('/api/admin/roku-bundle');
-      if (!res.ok) {
-        showToast('err', 'Falha ao empacotar canal Roku TV.');
-        return;
-      }
-      const data = (await res.json()) as {
-        files: Array<{ path: string; content: string; encoding?: 'utf8' | 'base64' }>;
-      };
-      const zip = new JSZip();
       const liveOrigin = window.location.origin;
-      for (const file of data.files) {
-        if (file.encoding === 'base64') {
-          zip.file(file.path, file.content, { base64: true });
-        } else {
-          const content =
-            file.path === 'source/Config.brs'
-              ? file.content.replace('https://seu-servidor-linkcerto.com', liveOrigin)
-              : file.content;
-          zip.file(file.path, content);
+      let zip: JSZip | null = null;
+
+      try {
+        const res = await apiFetch('/api/admin/roku-bundle');
+        if (res.ok) {
+          const data = (await res.json()) as {
+            files: Array<{ path: string; content: string; encoding?: 'utf8' | 'base64' }>;
+          };
+          if (Array.isArray(data.files) && data.files.length >= 6) {
+            zip = new JSZip();
+            for (const file of data.files) {
+              if (file.encoding === 'base64') {
+                zip.file(file.path, file.content, { base64: true });
+              } else {
+                const content =
+                  file.path === 'source/Config.brs'
+                    ? file.content.replace('https://seu-servidor-linkcerto.com', liveOrigin)
+                    : file.content;
+                zip.file(file.path, content);
+              }
+            }
+          }
+        }
+      } catch {
+        // Fallback to static bundled Roku package below
+      }
+
+      if (!zip) {
+        const staticRes = await fetch('/downloads/LINKCERTO-TV-HD-Roku.zip');
+        if (!staticRes.ok) {
+          showToast('err', 'Falha ao localizar o pacote da Roku TV.');
+          return;
+        }
+        const buf = await staticRes.arrayBuffer();
+        zip = await JSZip.loadAsync(buf);
+        const cfgFile = zip.file('source/Config.brs');
+        if (cfgFile) {
+          const cfgText = await cfgFile.async('string');
+          zip.file('source/Config.brs', cfgText.replace('https://seu-servidor-linkcerto.com', liveOrigin));
         }
       }
+
       const blob = await zip.generateAsync({ type: 'blob' });
       const url = URL.createObjectURL(blob);
       const a = document.createElement('a');
@@ -489,7 +511,7 @@ export const AdminPanel: React.FC<AdminPanelProps> = ({
       a.click();
       a.remove();
       URL.revokeObjectURL(url);
-      showToast('ok', 'Pacote Roku TV (BrightScript / SceneGraph) baixado.');
+      showToast('ok', 'App Roku TV (.ZIP) pronto e baixado!');
     } catch {
       showToast('err', 'Erro ao gerar ZIP da Roku TV.');
     } finally {
@@ -517,7 +539,8 @@ export const AdminPanel: React.FC<AdminPanelProps> = ({
     { id: 'movies', label: 'Filmes VOD', icon: Film },
     { id: 'series', label: 'Séries e Episódios', icon: Tv },
     { id: 'logs', label: 'Logs de Atividade', icon: Activity },
-    { id: 'android', label: 'Apps TV (Roku & Android)', icon: Smartphone },
+    { id: 'roku', label: 'Baixar App Roku TV', icon: Tv },
+    { id: 'android', label: 'Baixar App Android', icon: Smartphone },
   ];
 
   return (
@@ -689,6 +712,36 @@ export const AdminPanel: React.FC<AdminPanelProps> = ({
                     </p>
                   </div>
                 ))}
+              </div>
+
+              {/* Atalho direto para Download App Roku TV */}
+              <div className="rounded-2xl bg-[#0A162B] border border-[#1E3B68] p-5 flex flex-col sm:flex-row sm:items-center justify-between gap-4">
+                <div>
+                  <h2 className="font-display text-base font-bold text-white">
+                    App Oficial para Roku TV (Roku OS)
+                  </h2>
+                  <p className="text-xs text-slate-400 mt-1">
+                    Baixe o pacote instalável (.ZIP) para Roku TV com controle remoto, login por usuário/senha e canais +18 protegidos.
+                  </p>
+                </div>
+                <div className="flex flex-wrap items-center gap-2.5 shrink-0">
+                  <button
+                    type="button"
+                    disabled={downloadingRoku}
+                    onClick={handleDownloadRokuZip}
+                    className="flex items-center gap-2 rounded-lg bg-[#F97316] px-4 py-2.5 text-xs font-semibold text-white hover:bg-[#EA580C] disabled:opacity-60 whitespace-nowrap"
+                  >
+                    <Download className="h-4 w-4" />
+                    <span>{downloadingRoku ? 'Gerando ZIP...' : 'Baixar App Roku TV (.ZIP)'}</span>
+                  </button>
+                  <button
+                    type="button"
+                    onClick={() => setTab('roku')}
+                    className="rounded-lg bg-[#0D1E3A] border border-[#1E3B68] px-4 py-2.5 text-xs font-semibold text-slate-200 hover:border-[#F97316] whitespace-nowrap"
+                  >
+                    Guia de Instalação Roku
+                  </button>
+                </div>
               </div>
 
               <div className="rounded-xl bg-[#0A162B] border border-[#172C4D] overflow-hidden">
@@ -1373,18 +1426,17 @@ export const AdminPanel: React.FC<AdminPanelProps> = ({
             </div>
           )}
 
-          {/* ==================== APPS TV (ROKU TV & ANDROID APK) ==================== */}
-          {tab === 'android' && (
+          {/* ==================== BAIXAR APP ROKU TV ==================== */}
+          {tab === 'roku' && (
             <div className="max-w-4xl flex flex-col gap-6">
-              {/* ROKU TV */}
               <div className="rounded-2xl bg-[#0A162B] border border-[#183159] p-6">
                 <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-4">
                   <div>
                     <h2 className="font-display text-xl font-bold text-white">
-                      Aplicativo Nativo Roku TV (BrightScript &amp; SceneGraph)
+                      Baixar Aplicativo Roku TV (Roku OS — BrightScript &amp; SceneGraph)
                     </h2>
                     <p className="mt-1 text-sm text-slate-400">
-                      Canal completo para Roku TV e Roku Express com controle remoto, login por usuário/senha, player HLS (.m3u8) nativo e bloqueio por senha em canais +18.
+                      Canal nativo compatível com Roku TV e Roku Express: controle remoto D-Pad, login por usuário/senha, player HLS (.m3u8) e senha para canais +18.
                     </p>
                   </div>
                   <button
@@ -1394,29 +1446,46 @@ export const AdminPanel: React.FC<AdminPanelProps> = ({
                     className="flex items-center gap-2 rounded-lg bg-[#F97316] px-5 py-3 text-xs font-semibold text-white hover:bg-[#EA580C] disabled:opacity-60 whitespace-nowrap shrink-0"
                   >
                     <Download className="h-4 w-4" />
-                    <span>{downloadingRoku ? 'Gerando ZIP Roku...' : 'Baixar Canal Roku TV (.ZIP)'}</span>
+                    <span>{downloadingRoku ? 'Gerando ZIP Roku...' : 'Baixar App Roku TV (.ZIP)'}</span>
                   </button>
+                </div>
+
+                <div className="mt-5 rounded-xl bg-[#060D1A] border border-[#14294A] p-4 flex flex-col sm:flex-row sm:items-center justify-between gap-3">
+                  <div>
+                    <p className="text-xs text-slate-400 mb-1">URL do servidor gravada automaticamente no pacote Roku (source/Config.brs):</p>
+                    <code className="font-mono-tabular text-xs text-[#F97316] break-all">
+                      {window.location.origin}/
+                    </code>
+                  </div>
+                  <a
+                    href="/downloads/LINKCERTO-TV-HD-Roku.zip"
+                    download="LINKCERTO-TV-HD-Roku.zip"
+                    className="inline-flex items-center gap-1.5 rounded-lg bg-[#0D1E3A] border border-[#1E3B68] px-3.5 py-2 text-xs font-semibold text-slate-200 hover:border-[#F97316] whitespace-nowrap shrink-0"
+                  >
+                    <Download className="h-3.5 w-3.5 text-[#F97316]" />
+                    <span>Download direto (.ZIP)</span>
+                  </a>
                 </div>
 
                 <div className="mt-5 grid grid-cols-1 md:grid-cols-2 gap-4">
                   <div className="rounded-xl bg-[#060D1A] border border-[#14294A] p-4">
                     <p className="text-xs font-semibold text-white mb-2">
-                      Como instalar o canal nativo na Roku TV
+                      Passo a passo para instalar na Roku TV
                     </p>
                     <ol className="list-decimal list-inside space-y-1.5 text-xs text-slate-300 leading-relaxed">
-                      <li>No controle Roku pressione: <strong>Home 3x, Cima 2x, Direita, Esquerda, Direita, Esquerda, Direita</strong>.</li>
-                      <li>Ative o <strong>Modo Desenvolvedor</strong>, reinicie a TV e anote o IP exibido.</li>
-                      <li>No navegador do celular/PC acesse <span className="font-mono-tabular text-[#F97316]">http://IP-DA-ROKU</span> e envie o <span className="font-mono-tabular text-white">.ZIP</span> baixado.</li>
+                      <li>No controle da Roku TV pressione: <strong>Home 3x, Cima 2x, Direita, Esquerda, Direita, Esquerda, Direita</strong>.</li>
+                      <li>Clique em <strong>Habilitar instalador e reiniciar</strong> e anote o IP exibido na TV.</li>
+                      <li>No navegador (mesmo Wi-Fi), abra <span className="font-mono-tabular text-[#F97316]">http://IP-DA-ROKU</span>, entre com usuário <span className="font-mono-tabular text-white">rokudev</span> e envie o arquivo <span className="font-mono-tabular text-white">LINKCERTO-TV-HD-Roku.zip</span>.</li>
                     </ol>
                   </div>
 
                   <div className="rounded-xl bg-[#060D1A] border border-[#14294A] p-4 flex flex-col justify-between gap-3">
                     <div>
                       <p className="text-xs font-semibold text-white mb-1">
-                        Alternativa rápida: URL M3U8 para Players da Roku Store
+                        Alternativa rápida: Lista M3U8 para Players da Roku Store
                       </p>
                       <p className="text-[11px] text-slate-400 mb-2">
-                        Compatível com IPTV Smarters, M3U Playlist Player e OttPlayer na Roku TV (substitua USUARIO e SENHA):
+                        Compatível com IPTV Smarters, M3U Playlist Player e OttPlayer (substitua USUARIO e SENHA):
                       </p>
                       <code className="block rounded-lg bg-[#0A162B] border border-[#183159] px-3 py-2 font-mono-tabular text-[11px] text-[#F97316] break-all">
                         {rokuM3uTemplate}
@@ -1433,7 +1502,12 @@ export const AdminPanel: React.FC<AdminPanelProps> = ({
                   </div>
                 </div>
               </div>
+            </div>
+          )}
 
+          {/* ==================== BAIXAR APP ANDROID ==================== */}
+          {tab === 'android' && (
+            <div className="max-w-4xl flex flex-col gap-6">
               {/* ANDROID TV */}
               <div className="rounded-2xl bg-[#0A162B] border border-[#183159] p-6">
                 <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-4">
@@ -1449,15 +1523,15 @@ export const AdminPanel: React.FC<AdminPanelProps> = ({
                     type="button"
                     disabled={downloadingAndroid}
                     onClick={handleDownloadAndroidZip}
-                    className="flex items-center gap-2 rounded-lg bg-[#0D1E3A] border border-[#F97316] px-5 py-3 text-xs font-semibold text-white hover:bg-[#132C54] disabled:opacity-60 whitespace-nowrap shrink-0"
+                    className="flex items-center gap-2 rounded-lg bg-[#F97316] px-5 py-3 text-xs font-semibold text-white hover:bg-[#EA580C] disabled:opacity-60 whitespace-nowrap shrink-0"
                   >
-                    <Download className="h-4 w-4 text-[#F97316]" />
+                    <Download className="h-4 w-4" />
                     <span>{downloadingAndroid ? 'Gerando ZIP...' : 'Baixar Projeto Android (.ZIP)'}</span>
                   </button>
                 </div>
 
                 <div className="mt-5 rounded-xl bg-[#060D1A] border border-[#14294A] p-4">
-                  <p className="text-xs text-slate-400 mb-1">URL base configurada automaticamente nos pacotes TV:</p>
+                  <p className="text-xs text-slate-400 mb-1">URL base configurada automaticamente no pacote Android:</p>
                   <code className="font-mono-tabular text-xs text-[#F97316] break-all">
                     {window.location.origin}/
                   </code>
@@ -1484,7 +1558,7 @@ export const AdminPanel: React.FC<AdminPanelProps> = ({
                   <div className="flex items-center gap-2.5 mb-3">
                     <CheckCircle2 className="h-5 w-5 text-[#F97316]" />
                     <h3 className="font-display text-base font-bold text-white">
-                      Fluxo de Liberação do Play (Roku TV &amp; Android)
+                      Fluxo de Liberação do Play
                     </h3>
                   </div>
                   <ul className="space-y-2 text-xs text-slate-300 leading-relaxed">

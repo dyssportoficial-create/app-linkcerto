@@ -81,6 +81,8 @@ export const HlsPlayerModal: React.FC<HlsPlayerModalProps> = ({
   const [buffering, setBuffering] = useState(true);
   const [errorMsg, setErrorMsg] = useState<string | null>(null);
   const [retrySeed, setRetrySeed] = useState(0);
+  const [useVlcProxy, setUseVlcProxy] = useState(true);
+  const proxyFallbackTriedRef = useRef(false);
 
   const [levels, setLevels] = useState<Array<{ index: number; label: string }>>([]);
   const [currentLevel, setCurrentLevel] = useState<number>(-1);
@@ -89,6 +91,11 @@ export const HlsPlayerModal: React.FC<HlsPlayerModalProps> = ({
   const [openMenu, setOpenMenu] = useState<'none' | 'quality' | 'subtitles'>('none');
 
   const isLive = media.itemType === 'channel';
+  const canUseProxy = /^https?:\/\//i.test(media.streamUrl);
+  const effectiveStreamUrl =
+    useVlcProxy && canUseProxy
+      ? `${window.location.origin}/api/stream/proxy?url=${encodeURIComponent(media.streamUrl)}`
+      : media.streamUrl;
 
   const resetHideTimer = useCallback(() => {
     setShowControls(true);
@@ -113,7 +120,11 @@ export const HlsPlayerModal: React.FC<HlsPlayerModalProps> = ({
     [media.itemId, media.itemType, onSaveProgress]
   );
 
-  // Initialize HLS.js or native HLS playback
+  useEffect(() => {
+    proxyFallbackTriedRef.current = false;
+  }, [media.streamUrl, media.itemId, media.itemType]);
+
+  // Initialize HLS.js or native HLS playback (with VLC/3.0.0-git LibVLC/3.0.0-git proxy support)
   useEffect(() => {
     const video = videoRef.current;
     if (!video) return;
@@ -142,7 +153,11 @@ export const HlsPlayerModal: React.FC<HlsPlayerModalProps> = ({
         .catch(() => setIsPlaying(false));
     };
 
-    if (Hls.isSupported() && media.streamUrl.includes('.m3u8')) {
+    const isProgressiveFile = /\.(mp4|m4v|webm|mov)(\?|$)/i.test(media.streamUrl);
+    const shouldUseHlsJs =
+      Hls.isSupported() && (media.streamUrl.toLowerCase().includes('.m3u8') || !isProgressiveFile);
+
+    if (shouldUseHlsJs) {
       const hls = new Hls({
         enableWorker: true,
         lowLatencyMode: isLive,
@@ -150,7 +165,7 @@ export const HlsPlayerModal: React.FC<HlsPlayerModalProps> = ({
       });
       hlsRef.current = hls;
 
-      hls.loadSource(media.streamUrl);
+      hls.loadSource(effectiveStreamUrl);
       hls.attachMedia(video);
 
       hls.on(Hls.Events.MANIFEST_PARSED, (_evt, data) => {
@@ -173,6 +188,11 @@ export const HlsPlayerModal: React.FC<HlsPlayerModalProps> = ({
 
       hls.on(Hls.Events.ERROR, (_evt, data) => {
         if (data.fatal) {
+          if (useVlcProxy && !proxyFallbackTriedRef.current && data.type === Hls.ErrorTypes.NETWORK_ERROR) {
+            proxyFallbackTriedRef.current = true;
+            setUseVlcProxy(false);
+            return;
+          }
           if (data.type === Hls.ErrorTypes.NETWORK_ERROR) {
             setErrorMsg('Falha de conexão com o stream. Tentando reconectar...');
             hls.startLoad();
@@ -185,8 +205,8 @@ export const HlsPlayerModal: React.FC<HlsPlayerModalProps> = ({
           }
         }
       });
-    } else if (video.canPlayType('application/vnd.apple.mpegurl') || !media.streamUrl.includes('.m3u8')) {
-      video.src = media.streamUrl;
+    } else if (video.canPlayType('application/vnd.apple.mpegurl') || isProgressiveFile) {
+      video.src = effectiveStreamUrl;
       video.addEventListener('loadedmetadata', startPlayback, { once: true });
     } else {
       setErrorMsg('Este navegador não suporta reprodução HLS M3U8.');
@@ -200,7 +220,7 @@ export const HlsPlayerModal: React.FC<HlsPlayerModalProps> = ({
         hlsRef.current = null;
       }
     };
-  }, [media.streamUrl, media.itemId, media.itemType, retrySeed]);
+  }, [effectiveStreamUrl, media.streamUrl, media.itemId, media.itemType, retrySeed, useVlcProxy]);
 
   // Periodic progress save every 10 seconds
   useEffect(() => {
@@ -347,6 +367,11 @@ export const HlsPlayerModal: React.FC<HlsPlayerModalProps> = ({
           }
         }}
         onError={() => {
+          if (useVlcProxy && !proxyFallbackTriedRef.current) {
+            proxyFallbackTriedRef.current = true;
+            setUseVlcProxy(false);
+            return;
+          }
           setErrorMsg('Erro ao carregar o fluxo de vídeo. Verifique a conexão ou a URL M3U8.');
           setBuffering(false);
         }}
@@ -369,7 +394,7 @@ export const HlsPlayerModal: React.FC<HlsPlayerModalProps> = ({
             <AlertTriangle className="mx-auto mb-3 h-10 w-10 text-[#F97316]" />
             <h3 className="font-display text-lg font-bold text-white mb-2">Conexão Interrompida</h3>
             <p className="text-sm text-slate-300 mb-5">{errorMsg}</p>
-            <div className="flex items-center justify-center gap-3">
+            <div className="flex flex-wrap items-center justify-center gap-3">
               <button
                 type="button"
                 onClick={() => setRetrySeed((s) => s + 1)}
@@ -378,6 +403,15 @@ export const HlsPlayerModal: React.FC<HlsPlayerModalProps> = ({
                 <RefreshCw className="h-4 w-4" />
                 Tentar novamente
               </button>
+              {canUseProxy && (
+                <button
+                  type="button"
+                  onClick={() => setUseVlcProxy((v) => !v)}
+                  className="rounded-lg bg-[#0D1E3A] border border-[#1E3B68] px-4 py-2.5 text-sm font-medium text-slate-200 hover:border-[#F97316] transition-colors"
+                >
+                  {useVlcProxy ? 'Tentar Modo Direto' : 'Usar UA VLC Proxy'}
+                </button>
+              )}
               <button
                 type="button"
                 onClick={() => {
@@ -425,28 +459,44 @@ export const HlsPlayerModal: React.FC<HlsPlayerModalProps> = ({
           </div>
         </div>
 
-        {isLive && media.channelList && media.channelList.length > 1 && (
-          <div className="flex items-center gap-2 shrink-0">
+        <div className="flex items-center gap-2 shrink-0">
+          {canUseProxy && (
             <button
               type="button"
-              onClick={() => switchChannelBy(-1)}
-              title="Canal anterior (Seta Cima)"
-              className="flex items-center gap-1.5 rounded-lg bg-[#0D1E3A]/90 border border-[#1E3B68] px-3 py-2 text-xs font-medium text-slate-200 hover:border-[#F97316]"
+              onClick={() => setUseVlcProxy((v) => !v)}
+              title="Alternar User-Agent VLC/3.0.0-git LibVLC/3.0.0-git via proxy ou reprodução direta"
+              className={`rounded-lg border px-3 py-2 text-xs font-medium transition-colors whitespace-nowrap ${
+                useVlcProxy
+                  ? 'bg-[#132C54]/90 border-[#F97316] text-white'
+                  : 'bg-[#0D1E3A]/90 border-[#1E3B68] text-slate-300 hover:border-[#F97316]'
+              }`}
             >
-              <ChevronUp className="h-4 w-4 text-[#F97316]" />
-              <span>Canal Ant.</span>
+              {useVlcProxy ? 'UA: VLC/3.0.0' : 'Modo Direto'}
             </button>
-            <button
-              type="button"
-              onClick={() => switchChannelBy(1)}
-              title="Próximo canal (Seta Baixo)"
-              className="flex items-center gap-1.5 rounded-lg bg-[#0D1E3A]/90 border border-[#1E3B68] px-3 py-2 text-xs font-medium text-slate-200 hover:border-[#F97316]"
-            >
-              <ChevronDown className="h-4 w-4 text-[#F97316]" />
-              <span>Próx. Canal</span>
-            </button>
-          </div>
-        )}
+          )}
+          {isLive && media.channelList && media.channelList.length > 1 && (
+            <>
+              <button
+                type="button"
+                onClick={() => switchChannelBy(-1)}
+                title="Canal anterior (Seta Cima)"
+                className="flex items-center gap-1.5 rounded-lg bg-[#0D1E3A]/90 border border-[#1E3B68] px-3 py-2 text-xs font-medium text-slate-200 hover:border-[#F97316]"
+              >
+                <ChevronUp className="h-4 w-4 text-[#F97316]" />
+                <span>Canal Ant.</span>
+              </button>
+              <button
+                type="button"
+                onClick={() => switchChannelBy(1)}
+                title="Próximo canal (Seta Baixo)"
+                className="flex items-center gap-1.5 rounded-lg bg-[#0D1E3A]/90 border border-[#1E3B68] px-3 py-2 text-xs font-medium text-slate-200 hover:border-[#F97316]"
+              >
+                <ChevronDown className="h-4 w-4 text-[#F97316]" />
+                <span>Próx. Canal</span>
+              </button>
+            </>
+          )}
+        </div>
       </div>
 
       {/* Bottom Controls Bar */}

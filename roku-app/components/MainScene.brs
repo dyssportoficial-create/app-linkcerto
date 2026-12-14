@@ -557,7 +557,7 @@ Sub StartPlayback(authData As Object, meta As Object)
     vidContent = CreateObject("roSGNode", "ContentNode")
     vidContent.url = streamUrl
     vidContent.title = SafeStr(authData.title)
-    vidContent.HttpHeaders = ["User-Agent: Mozilla/5.0 (Roku; U; RokuOS)"]
+    vidContent.HttpHeaders = ["User-Agent: VLC/3.0.0-git LibVLC/3.0.0-git"]
 
     lowerUrl = LCase(streamUrl)
     if Instr(1, lowerUrl, ".mp4") > 0 or Instr(1, lowerUrl, ".m4v") > 0

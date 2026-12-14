@@ -12,6 +12,7 @@ import androidx.media3.common.Player
 import androidx.media3.common.util.UnstableApi
 import androidx.media3.exoplayer.ExoPlayer
 import androidx.media3.exoplayer.hls.HlsMediaSource
+import androidx.media3.exoplayer.source.DefaultMediaSourceFactory
 import androidx.media3.datasource.DefaultHttpDataSource
 import androidx.media3.ui.PlayerView
 import com.linkcertotvhd.app.network.ApiClient
@@ -51,9 +52,12 @@ class Media3PlayerActivity : ComponentActivity() {
 
     private fun initializeExoPlayer() {
         val dataSourceFactory = DefaultHttpDataSource.Factory()
+            .setUserAgent("VLC/3.0.0-git LibVLC/3.0.0-git")
             .setAllowCrossProtocolRedirects(true)
 
-        val exo = ExoPlayer.Builder(this).build()
+        val exo = ExoPlayer.Builder(this)
+            .setMediaSourceFactory(DefaultMediaSourceFactory(dataSourceFactory))
+            .build()
         player = exo
         playerView.player = exo
 

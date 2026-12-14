@@ -248,7 +248,7 @@ export function createApiRouter(): express.Router {
       const response = await fetch(check.sanitized, {
         method: 'GET',
         signal: controller.signal,
-        headers: { 'User-Agent': 'LINKCERTO-TV-HD-Validator/1.0' },
+        headers: { 'User-Agent': 'VLC/3.0.0-git LibVLC/3.0.0-git' },
       });
       const text = await response.text();
       const isHlsManifest = text.includes('#EXTM3U');
@@ -437,6 +437,138 @@ export function createApiRouter(): express.Router {
 
     walk(rokuDir);
     res.json({ files });
+  });
+
+  // ==================== STREAM PROXY WITH VLC USER-AGENT ====================
+  const PLAYER_USER_AGENT = 'VLC/3.0.0-git LibVLC/3.0.0-git';
+
+  router.get('/stream/proxy', async (req, res) => {
+    const rawUrl = typeof req.query.url === 'string' ? req.query.url : '';
+    const check = validateMediaUrl(rawUrl, { allowEmpty: false });
+    if (!check.valid) {
+      res.status(400).json({ error: check.error || 'URL de stream inválida.' });
+      return;
+    }
+
+    const controller = new AbortController();
+    const timer = setTimeout(() => controller.abort(), 15000);
+    try {
+      const forwardHeaders: Record<string, string> = {
+        'User-Agent': PLAYER_USER_AGENT,
+        Accept: '*/*',
+      };
+      if (typeof req.headers.range === 'string' && req.headers.range) {
+        forwardHeaders.Range = req.headers.range;
+      }
+
+      const upstream = await fetch(check.sanitized, {
+        method: 'GET',
+        signal: controller.signal,
+        headers: forwardHeaders,
+        redirect: 'follow',
+      });
+
+      const finalUrl = upstream.url || check.sanitized;
+      const finalCheck = validateMediaUrl(finalUrl, { allowEmpty: false });
+      if (!finalCheck.valid) {
+        res.status(403).json({ error: 'Redirecionamento bloqueado por segurança.' });
+        return;
+      }
+
+      const contentType = upstream.headers.get('content-type') || 'application/octet-stream';
+      const lowerType = contentType.toLowerCase();
+      const isPlaylist =
+        lowerType.includes('mpegurl') ||
+        finalUrl.toLowerCase().split('?')[0].endsWith('.m3u8');
+
+      res.setHeader('Access-Control-Allow-Origin', '*');
+      res.setHeader('Cache-Control', 'no-store');
+
+      if (isPlaylist) {
+        const text = await upstream.text();
+        if (!upstream.ok && !text.includes('#EXTM3U')) {
+          res.status(upstream.status).send(text);
+          return;
+        }
+        const rewritten = text
+          .split(/\r?\n/)
+          .map((line) => {
+            const trimmed = line.trim();
+            if (!trimmed) return line;
+            if (trimmed.startsWith('#')) {
+              return line.replace(/URI="([^"]+)"/g, (_m, uri: string) => {
+                try {
+                  const abs = new URL(uri, finalUrl).toString();
+                  return `URI="/api/stream/proxy?url=${encodeURIComponent(abs)}"`;
+                } catch {
+                  return `URI="${uri}"`;
+                }
+              });
+            }
+            try {
+              const abs = new URL(trimmed, finalUrl).toString();
+              return `/api/stream/proxy?url=${encodeURIComponent(abs)}`;
+            } catch {
+              return line;
+            }
+          })
+          .join('\n');
+
+        res.status(upstream.status);
+        res.setHeader('Content-Type', 'application/vnd.apple.mpegurl; charset=utf-8');
+        res.send(rewritten);
+        return;
+      }
+
+      const arrBuf = await upstream.arrayBuffer();
+      const buffer = Buffer.from(arrBuf);
+
+      // Detect playlist even when upstream omits MIME type
+      if (buffer.subarray(0, 7).toString('utf8') === '#EXTM3U') {
+        const text = buffer.toString('utf8');
+        const rewritten = text
+          .split(/\r?\n/)
+          .map((line) => {
+            const trimmed = line.trim();
+            if (!trimmed) return line;
+            if (trimmed.startsWith('#')) {
+              return line.replace(/URI="([^"]+)"/g, (_m, uri: string) => {
+                try {
+                  const abs = new URL(uri, finalUrl).toString();
+                  return `URI="/api/stream/proxy?url=${encodeURIComponent(abs)}"`;
+                } catch {
+                  return `URI="${uri}"`;
+                }
+              });
+            }
+            try {
+              const abs = new URL(trimmed, finalUrl).toString();
+              return `/api/stream/proxy?url=${encodeURIComponent(abs)}`;
+            } catch {
+              return line;
+            }
+          })
+          .join('\n');
+        res.status(upstream.status);
+        res.setHeader('Content-Type', 'application/vnd.apple.mpegurl; charset=utf-8');
+        res.send(rewritten);
+        return;
+      }
+
+      res.status(upstream.status);
+      res.setHeader('Content-Type', contentType);
+      const acceptRanges = upstream.headers.get('accept-ranges');
+      if (acceptRanges) res.setHeader('Accept-Ranges', acceptRanges);
+      const contentRange = upstream.headers.get('content-range');
+      if (contentRange) res.setHeader('Content-Range', contentRange);
+      res.setHeader('Content-Length', String(buffer.length));
+      res.send(buffer);
+    } catch (err) {
+      const msg = err instanceof Error ? err.message : 'Falha ao buscar stream.';
+      res.status(502).json({ error: msg });
+    } finally {
+      clearTimeout(timer);
+    }
   });
 
   return router;

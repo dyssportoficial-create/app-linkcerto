@@ -781,6 +781,8 @@ export async function tvGenerateM3uPlaylist(
 
   const lines: string[] = ['#EXTM3U'];
 
+  const vlcOpt = '#EXTVLCOPT:http-user-agent=VLC/3.0.0-git LibVLC/3.0.0-git';
+
   for (const ch of catalog.channels) {
     if (ch.has_password && !unlockedChannelIds.has(ch.id)) {
       continue;
@@ -790,6 +792,7 @@ export async function tvGenerateM3uPlaylist(
     lines.push(
       `#EXTINF:-1 tvg-id="${ch.id}" tvg-name="${ch.name.replace(/"/g, '')}" tvg-logo="${logo}" group-title="${group.replace(/"/g, '')}",${ch.name}`
     );
+    lines.push(vlcOpt);
     lines.push(ch.stream_url);
   }
 
@@ -798,6 +801,7 @@ export async function tvGenerateM3uPlaylist(
     lines.push(
       `#EXTINF:-1 tvg-id="${mv.id}" tvg-name="${mv.title.replace(/"/g, '')}" tvg-logo="${mv.poster_url}" group-title="${group.replace(/"/g, '')}",${mv.title}`
     );
+    lines.push(vlcOpt);
     lines.push(mv.stream_url);
   }
 
@@ -808,6 +812,7 @@ export async function tvGenerateM3uPlaylist(
         lines.push(
           `#EXTINF:-1 tvg-id="${ep.id}" tvg-name="${epTitle.replace(/"/g, '')}" tvg-logo="${ser.poster_url}" group-title="Séries - ${ser.title.replace(/"/g, '')}",${epTitle}`
         );
+        lines.push(vlcOpt);
         lines.push(ep.stream_url);
       }
     }

@@ -13,6 +13,7 @@ interface FirebaseContextValue {
   firebaseUser: User | null;
   authReady: boolean;
   authError: string | null;
+  authErrorCode: string | null;
   signInWithGoogle: () => Promise<User | null>;
   signOutFirebase: () => Promise<void>;
   getIdToken: () => Promise<string | null>;
@@ -20,11 +21,16 @@ interface FirebaseContextValue {
 
 const FirebaseContext = createContext<FirebaseContextValue | null>(null);
 
+function extractFirebaseErrorCode(err: unknown): string | null {
+  if (typeof err === 'object' && err !== null && 'code' in err) {
+    const raw = String((err as { code?: unknown }).code || '').trim();
+    return raw || null;
+  }
+  return null;
+}
+
 function formatFirebaseAuthError(err: unknown): string {
-  const code =
-    typeof err === 'object' && err !== null && 'code' in err
-      ? String((err as { code?: unknown }).code || '')
-      : '';
+  const code = extractFirebaseErrorCode(err) || '';
   const hostname = typeof window !== 'undefined' ? window.location.hostname : '';
 
   switch (code) {
@@ -50,6 +56,7 @@ export const FirebaseProvider: React.FC<{ children: React.ReactNode }> = ({ chil
   const [firebaseUser, setFirebaseUser] = useState<User | null>(null);
   const [authReady, setAuthReady] = useState(false);
   const [authError, setAuthError] = useState<string | null>(null);
+  const [authErrorCode, setAuthErrorCode] = useState<string | null>(null);
 
   useEffect(() => {
     let active = true;
@@ -58,10 +65,13 @@ export const FirebaseProvider: React.FC<{ children: React.ReactNode }> = ({ chil
       .then((result) => {
         if (active && result?.user) {
           setFirebaseUser(result.user);
+          setAuthError(null);
+          setAuthErrorCode(null);
         }
       })
       .catch((err) => {
         if (active) {
+          setAuthErrorCode(extractFirebaseErrorCode(err));
           setAuthError(formatFirebaseAuthError(err));
         }
       });
@@ -80,25 +90,25 @@ export const FirebaseProvider: React.FC<{ children: React.ReactNode }> = ({ chil
 
   const signInWithGoogle = useCallback(async (): Promise<User | null> => {
     setAuthError(null);
+    setAuthErrorCode(null);
     try {
       const cred = await signInWithPopup(auth, googleProvider);
       setFirebaseUser(cred.user);
       return cred.user;
     } catch (err) {
-      const code =
-        typeof err === 'object' && err !== null && 'code' in err
-          ? String((err as { code?: unknown }).code || '')
-          : '';
+      const code = extractFirebaseErrorCode(err) || '';
       const isInIframe = typeof window !== 'undefined' && window.self !== window.top;
       if (code === 'auth/popup-blocked' && !isInIframe) {
         try {
           await signInWithRedirect(auth, googleProvider);
           return null;
         } catch (redirectErr) {
+          setAuthErrorCode(extractFirebaseErrorCode(redirectErr));
           setAuthError(formatFirebaseAuthError(redirectErr));
           return null;
         }
       }
+      setAuthErrorCode(code || null);
       setAuthError(formatFirebaseAuthError(err));
       return null;
     }
@@ -107,6 +117,8 @@ export const FirebaseProvider: React.FC<{ children: React.ReactNode }> = ({ chil
   const signOutFirebase = useCallback(async () => {
     await signOut(auth);
     setFirebaseUser(null);
+    setAuthError(null);
+    setAuthErrorCode(null);
   }, []);
 
   const getIdToken = useCallback(async (): Promise<string | null> => {
@@ -120,6 +132,7 @@ export const FirebaseProvider: React.FC<{ children: React.ReactNode }> = ({ chil
         firebaseUser,
         authReady,
         authError,
+        authErrorCode,
         signInWithGoogle,
         signOutFirebase,
         getIdToken,

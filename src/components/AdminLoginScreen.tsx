@@ -1,5 +1,17 @@
-import { AlertCircle, ArrowLeft, KeyRound, Lock, LogOut, ShieldCheck, User } from 'lucide-react';
+import {
+  AlertCircle,
+  ArrowLeft,
+  Check,
+  Copy,
+  ExternalLink,
+  KeyRound,
+  Lock,
+  LogOut,
+  ShieldCheck,
+  User,
+} from 'lucide-react';
 import React, { useEffect, useState } from 'react';
+import { firebaseProjectId } from '../firebase';
 import {
   fetchAdminEnvStatus,
   fetchAdminSecurityConfig,
@@ -21,7 +33,8 @@ export const AdminLoginScreen: React.FC<AdminLoginScreenProps> = ({
   onSuccess,
   onBackToApp,
 }) => {
-  const { firebaseUser, authReady, authError, signInWithGoogle, signOutFirebase } = useFirebase();
+  const { firebaseUser, authReady, authError, authErrorCode, signInWithGoogle, signOutFirebase } =
+    useFirebase();
 
   const [config, setConfig] = useState<AdminSecurityConfig | null>(null);
   const [setupRequired, setSetupRequired] = useState<boolean | null>(null);
@@ -32,6 +45,7 @@ export const AdminLoginScreen: React.FC<AdminLoginScreenProps> = ({
   const [confirmPassword, setConfirmPassword] = useState('');
   const [loading, setLoading] = useState(false);
   const [errorMsg, setErrorMsg] = useState<string | null>(null);
+  const [domainCopied, setDomainCopied] = useState(false);
 
   const isAuthorizedGoogleAccount =
     Boolean(firebaseUser?.email) &&
@@ -98,6 +112,20 @@ export const AdminLoginScreen: React.FC<AdminLoginScreenProps> = ({
   };
 
   const activeError = errorMsg || authError;
+  const currentHostname = typeof window !== 'undefined' ? window.location.hostname : '';
+  const isUnauthorizedDomainError = authErrorCode === 'auth/unauthorized-domain' && !errorMsg;
+  const firebaseAuthSettingsUrl = `https://console.firebase.google.com/project/${firebaseProjectId}/authentication/settings`;
+
+  const handleCopyHostname = async () => {
+    if (!currentHostname) return;
+    try {
+      await navigator.clipboard.writeText(currentHostname);
+      setDomainCopied(true);
+      setTimeout(() => setDomainCopied(false), 2500);
+    } catch {
+      // Ignore clipboard failures on restricted contexts
+    }
+  };
 
   return (
     <div className="min-h-screen bg-[#060D1A] text-slate-100 flex flex-col">
@@ -141,6 +169,36 @@ export const AdminLoginScreen: React.FC<AdminLoginScreenProps> = ({
                 <AlertCircle className="h-4 w-4 text-red-400 shrink-0 mt-0.5" />
                 <span>{activeError}</span>
               </div>
+              {isUnauthorizedDomainError && currentHostname && (
+                <div className="mt-1 flex flex-col gap-2 rounded-lg bg-[#060D1A]/80 border border-red-800/60 p-3 text-[11px] text-slate-200">
+                  <p className="text-slate-300 leading-relaxed">
+                    Por segurança do Firebase, domínios externos de publicação precisam ser adicionados manualmente pelo proprietário do projeto no console:
+                  </p>
+                  <div className="flex flex-wrap items-center gap-2">
+                    <button
+                      type="button"
+                      onClick={() => void handleCopyHostname()}
+                      className="inline-flex items-center gap-1.5 rounded-md bg-[#112A4F] border border-[#224A87] px-2.5 py-1.5 font-mono-tabular text-[11px] text-white hover:border-[#F97316] transition-colors"
+                    >
+                      {domainCopied ? (
+                        <Check className="h-3.5 w-3.5 text-emerald-400" />
+                      ) : (
+                        <Copy className="h-3.5 w-3.5 text-slate-300" />
+                      )}
+                      <span>{domainCopied ? 'Copiado!' : `Copiar: ${currentHostname}`}</span>
+                    </button>
+                    <a
+                      href={firebaseAuthSettingsUrl}
+                      target="_blank"
+                      rel="noopener noreferrer"
+                      className="inline-flex items-center gap-1.5 rounded-md bg-[#F97316] px-2.5 py-1.5 font-semibold text-[11px] text-white hover:bg-[#EA580C] transition-colors"
+                    >
+                      <span>Abrir Firebase Console</span>
+                      <ExternalLink className="h-3.5 w-3.5" />
+                    </a>
+                  </div>
+                </div>
+              )}
               {isAuthorizedGoogleAccount && !isConfiguring && !envOverride && (
                 <button
                   type="button"

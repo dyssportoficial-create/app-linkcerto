@@ -90,14 +90,15 @@ export const UserLoginScreen: React.FC<UserLoginScreenProps> = ({
                 className="w-full max-w-[320px] max-h-[240px] object-contain select-none drop-shadow-lg"
               />
               <div className="mt-6 max-w-md">
-                <p className="text-xs font-semibold tracking-wide text-[#F97316] mb-2">
-                  LINKCERTO SUA TV ONLINE
-                </p>
                 <h1
-                  className="font-display text-2xl sm:text-3xl font-extrabold text-white leading-tight"
-                  style={{ textWrap: 'balance' }}
+                  className="font-display text-2xl sm:text-3xl font-extrabold text-white leading-[1.45] tracking-wide"
                 >
-                  TV AO VIVO, FILMES E SÉRIES EM UM SÓ LUGAR
+                  <span>PORQUE É </span>
+                  <span className="inline-block rounded-[4px] bg-[#F97316] px-2.5 py-0.5 text-white whitespace-nowrap shadow-[0_4px_16px_rgba(249,115,22,0.5)]">
+                    MUITO +
+                  </span>
+                  <br />
+                  <span>DO QUE INTERNET</span>
                 </h1>
               </div>
             </div>

@@ -2,15 +2,27 @@ import { AlertCircle } from 'lucide-react';
 import { useState } from 'react';
 import { AdminLoginScreen } from './components/AdminLoginScreen';
 import { AdminPanel } from './components/AdminPanel';
+import { PrivacyPolicyModal } from './components/PrivacyPolicyModal';
 import { StreamingApp } from './components/StreamingApp';
 import { UserLoginScreen } from './components/UserLoginScreen';
 import { logoutSubscriberSession } from './lib/firestoreRepo';
 import type { PlaybackSessionPayload } from './types';
 
-type AppMode = 'user-login' | 'streaming' | 'admin-login' | 'admin-panel';
+type AppMode = 'user-login' | 'streaming' | 'admin-login' | 'admin-panel' | 'privacy';
+
+function getInitialAppMode(): AppMode {
+  if (typeof window !== 'undefined') {
+    const p = window.location.pathname.toLowerCase();
+    const h = window.location.hash.toLowerCase();
+    if (p === '/privacidade' || p === '/privacy' || h === '#/privacidade') {
+      return 'privacy';
+    }
+  }
+  return 'user-login';
+}
 
 export default function App() {
-  const [mode, setMode] = useState<AppMode>('user-login');
+  const [mode, setMode] = useState<AppMode>(getInitialAppMode);
   const [subscriberSession, setSubscriberSession] = useState<PlaybackSessionPayload | null>(null);
   const [adminSession, setAdminSession] = useState<{ adminUsername: string } | null>(null);
   const [sessionBanner, setSessionBanner] = useState<string | null>(null);
@@ -27,6 +39,20 @@ export default function App() {
     setAdminSession(null);
     setMode('admin-login');
   };
+
+  if (mode === 'privacy') {
+    return (
+      <PrivacyPolicyModal
+        fullPage
+        onClose={() => {
+          if (typeof window !== 'undefined' && window.location.pathname !== '/') {
+            window.history.replaceState(null, '', '/');
+          }
+          setMode(subscriberSession ? 'streaming' : 'user-login');
+        }}
+      />
+    );
+  }
 
   if (mode === 'streaming' && subscriberSession) {
     return (

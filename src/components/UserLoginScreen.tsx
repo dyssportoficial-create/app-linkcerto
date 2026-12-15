@@ -4,6 +4,7 @@ import christmasBackdrop from '../assets/images/christmas_streaming_backdrop_179
 import { loginSubscriberWithFirestore } from '../lib/firestoreRepo';
 import type { PlaybackSessionPayload } from '../types';
 import { BrandMark } from './BrandMark';
+import { PrivacyPolicyModal } from './PrivacyPolicyModal';
 
 interface UserLoginScreenProps {
   onLoginSuccess: (payload: PlaybackSessionPayload) => void;
@@ -26,6 +27,7 @@ export const UserLoginScreen: React.FC<UserLoginScreenProps> = ({
   const [devicePreset, setDevicePreset] = useState(DEVICE_PRESETS[0].id);
   const [loading, setLoading] = useState(false);
   const [errorMsg, setErrorMsg] = useState<string | null>(null);
+  const [showPrivacyModal, setShowPrivacyModal] = useState(false);
 
   const handleSubmit = async (e: React.FormEvent) => {
     e.preventDefault();
@@ -205,9 +207,19 @@ export const UserLoginScreen: React.FC<UserLoginScreenProps> = ({
         </div>
       </main>
 
-      <footer className="relative z-10 px-6 py-4 border-t border-white/10 bg-[#060D1A]/50 backdrop-blur-sm text-center text-xs text-slate-300">
-        LINKCERTO TV HD · Reprodução autorizada M3U8 / HLS · Firestore
+      <footer className="relative z-10 px-6 py-4 border-t border-white/10 bg-[#060D1A]/50 backdrop-blur-sm text-center text-xs text-slate-300 flex flex-wrap items-center justify-center gap-x-3 gap-y-1">
+        <span>LINKCERTO TV HD · Reprodução autorizada M3U8 / HLS · Firestore</span>
+        <span aria-hidden="true" className="text-slate-500">·</span>
+        <button
+          type="button"
+          onClick={() => setShowPrivacyModal(true)}
+          className="font-medium text-slate-200 underline decoration-slate-500 underline-offset-4 hover:text-[#F97316] hover:decoration-[#F97316] transition-colors"
+        >
+          Política de Privacidade
+        </button>
       </footer>
+
+      {showPrivacyModal && <PrivacyPolicyModal onClose={() => setShowPrivacyModal(false)} />}
     </div>
   );
 };

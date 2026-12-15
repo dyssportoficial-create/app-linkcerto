@@ -3,6 +3,7 @@ import {
   Bookmark,
   BookmarkCheck,
   Clock,
+  FileText,
   Film,
   Home,
   Info,
@@ -40,6 +41,7 @@ import { BrandMark } from './BrandMark';
 import { HlsPlayerModal, type PlayerMediaItem } from './HlsPlayerModal';
 import { MediaCard } from './MediaCard';
 import { MovieDetailModal } from './MovieDetailModal';
+import { PrivacyPolicyModal } from './PrivacyPolicyModal';
 import { SeriesDetailModal } from './SeriesDetailModal';
 
 type NavTab = 'home' | 'live' | 'movies' | 'series' | 'favorites' | 'history' | 'account';
@@ -86,6 +88,7 @@ export const StreamingApp: React.FC<StreamingAppProps> = ({
   const [channelPinInput, setChannelPinInput] = useState('');
   const [channelPinError, setChannelPinError] = useState<string | null>(null);
   const [unlockingChannel, setUnlockingChannel] = useState(false);
+  const [showPrivacyModal, setShowPrivacyModal] = useState(false);
 
   const mainViewportRef = useRef<HTMLDivElement>(null);
   const playerMediaRef = useRef<PlayerMediaItem | null>(null);
@@ -1141,6 +1144,27 @@ export const StreamingApp: React.FC<StreamingAppProps> = ({
                     })}
                   </div>
                 </div>
+
+                <div className="rounded-xl bg-[#0B172C] border border-[#183159] p-5 flex flex-wrap items-center justify-between gap-4">
+                  <div className="flex items-center gap-3">
+                    <div className="flex h-9 w-9 items-center justify-center rounded-lg bg-[#13294B] border border-[#23457A] text-[#F97316] shrink-0">
+                      <FileText className="h-4 w-4" />
+                    </div>
+                    <div>
+                      <p className="text-sm font-semibold text-white">Política de Privacidade</p>
+                      <p className="text-xs text-slate-400">
+                        Consulte como seus dados e sessões são protegidos pela LGPD.
+                      </p>
+                    </div>
+                  </div>
+                  <button
+                    type="button"
+                    onClick={() => setShowPrivacyModal(true)}
+                    className="rounded-lg bg-[#13294B] border border-[#23457A] px-4 py-2 text-xs font-semibold text-white hover:border-[#F97316] transition-colors shrink-0"
+                  >
+                    Ler Política de Privacidade
+                  </button>
+                </div>
               </div>
             )}
           </>
@@ -1323,6 +1347,8 @@ export const StreamingApp: React.FC<StreamingAppProps> = ({
           </div>
         </div>
       )}
+
+      {showPrivacyModal && <PrivacyPolicyModal onClose={() => setShowPrivacyModal(false)} />}
     </div>
   );
 };

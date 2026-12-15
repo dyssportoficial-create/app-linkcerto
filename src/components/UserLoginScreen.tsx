@@ -5,6 +5,7 @@ import { loginSubscriberWithFirestore } from '../lib/firestoreRepo';
 import type { PlaybackSessionPayload } from '../types';
 import { BrandMark } from './BrandMark';
 import { PrivacyPolicyModal } from './PrivacyPolicyModal';
+import { TermsOfUseModal } from './TermsOfUseModal';
 
 interface UserLoginScreenProps {
   onLoginSuccess: (payload: PlaybackSessionPayload) => void;
@@ -28,6 +29,7 @@ export const UserLoginScreen: React.FC<UserLoginScreenProps> = ({
   const [loading, setLoading] = useState(false);
   const [errorMsg, setErrorMsg] = useState<string | null>(null);
   const [showPrivacyModal, setShowPrivacyModal] = useState(false);
+  const [showTermsModal, setShowTermsModal] = useState(false);
 
   const handleSubmit = async (e: React.FormEvent) => {
     e.preventDefault();
@@ -212,6 +214,14 @@ export const UserLoginScreen: React.FC<UserLoginScreenProps> = ({
         <span aria-hidden="true" className="text-slate-500">·</span>
         <button
           type="button"
+          onClick={() => setShowTermsModal(true)}
+          className="font-medium text-slate-200 underline decoration-slate-500 underline-offset-4 hover:text-[#F97316] hover:decoration-[#F97316] transition-colors"
+        >
+          Termos de Uso
+        </button>
+        <span aria-hidden="true" className="text-slate-500">·</span>
+        <button
+          type="button"
           onClick={() => setShowPrivacyModal(true)}
           className="font-medium text-slate-200 underline decoration-slate-500 underline-offset-4 hover:text-[#F97316] hover:decoration-[#F97316] transition-colors"
         >
@@ -220,6 +230,7 @@ export const UserLoginScreen: React.FC<UserLoginScreenProps> = ({
       </footer>
 
       {showPrivacyModal && <PrivacyPolicyModal onClose={() => setShowPrivacyModal(false)} />}
+      {showTermsModal && <TermsOfUseModal onClose={() => setShowTermsModal(false)} />}
     </div>
   );
 };

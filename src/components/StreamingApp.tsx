@@ -43,6 +43,7 @@ import { MediaCard } from './MediaCard';
 import { MovieDetailModal } from './MovieDetailModal';
 import { PrivacyPolicyModal } from './PrivacyPolicyModal';
 import { SeriesDetailModal } from './SeriesDetailModal';
+import { TermsOfUseModal } from './TermsOfUseModal';
 
 type NavTab = 'home' | 'live' | 'movies' | 'series' | 'favorites' | 'history' | 'account';
 
@@ -89,6 +90,7 @@ export const StreamingApp: React.FC<StreamingAppProps> = ({
   const [channelPinError, setChannelPinError] = useState<string | null>(null);
   const [unlockingChannel, setUnlockingChannel] = useState(false);
   const [showPrivacyModal, setShowPrivacyModal] = useState(false);
+  const [showTermsModal, setShowTermsModal] = useState(false);
 
   const mainViewportRef = useRef<HTMLDivElement>(null);
   const playerMediaRef = useRef<PlayerMediaItem | null>(null);
@@ -1151,19 +1153,28 @@ export const StreamingApp: React.FC<StreamingAppProps> = ({
                       <FileText className="h-4 w-4" />
                     </div>
                     <div>
-                      <p className="text-sm font-semibold text-white">Política de Privacidade</p>
+                      <p className="text-sm font-semibold text-white">Termos de Uso e Privacidade</p>
                       <p className="text-xs text-slate-400">
-                        Consulte como seus dados e sessões são protegidos pela LGPD.
+                        Consulte as condições de uso e como seus dados são protegidos pela LGPD.
                       </p>
                     </div>
                   </div>
-                  <button
-                    type="button"
-                    onClick={() => setShowPrivacyModal(true)}
-                    className="rounded-lg bg-[#13294B] border border-[#23457A] px-4 py-2 text-xs font-semibold text-white hover:border-[#F97316] transition-colors shrink-0"
-                  >
-                    Ler Política de Privacidade
-                  </button>
+                  <div className="flex flex-wrap items-center gap-2 shrink-0">
+                    <button
+                      type="button"
+                      onClick={() => setShowTermsModal(true)}
+                      className="rounded-lg bg-[#13294B] border border-[#23457A] px-4 py-2 text-xs font-semibold text-white hover:border-[#F97316] transition-colors"
+                    >
+                      Termos de Uso
+                    </button>
+                    <button
+                      type="button"
+                      onClick={() => setShowPrivacyModal(true)}
+                      className="rounded-lg bg-[#13294B] border border-[#23457A] px-4 py-2 text-xs font-semibold text-white hover:border-[#F97316] transition-colors"
+                    >
+                      Política de Privacidade
+                    </button>
+                  </div>
                 </div>
               </div>
             )}
@@ -1349,6 +1360,7 @@ export const StreamingApp: React.FC<StreamingAppProps> = ({
       )}
 
       {showPrivacyModal && <PrivacyPolicyModal onClose={() => setShowPrivacyModal(false)} />}
+      {showTermsModal && <TermsOfUseModal onClose={() => setShowTermsModal(false)} />}
     </div>
   );
 };

@@ -4,11 +4,12 @@ import { AdminLoginScreen } from './components/AdminLoginScreen';
 import { AdminPanel } from './components/AdminPanel';
 import { PrivacyPolicyModal } from './components/PrivacyPolicyModal';
 import { StreamingApp } from './components/StreamingApp';
+import { TermsOfUseModal } from './components/TermsOfUseModal';
 import { UserLoginScreen } from './components/UserLoginScreen';
 import { logoutSubscriberSession } from './lib/firestoreRepo';
 import type { PlaybackSessionPayload } from './types';
 
-type AppMode = 'user-login' | 'streaming' | 'admin-login' | 'admin-panel' | 'privacy';
+type AppMode = 'user-login' | 'streaming' | 'admin-login' | 'admin-panel' | 'privacy' | 'terms';
 
 function getInitialAppMode(): AppMode {
   if (typeof window !== 'undefined') {
@@ -16,6 +17,9 @@ function getInitialAppMode(): AppMode {
     const h = window.location.hash.toLowerCase();
     if (p === '/privacidade' || p === '/privacy' || h === '#/privacidade') {
       return 'privacy';
+    }
+    if (p === '/termos' || p === '/terms' || h === '#/termos') {
+      return 'terms';
     }
   }
   return 'user-login';
@@ -43,6 +47,20 @@ export default function App() {
   if (mode === 'privacy') {
     return (
       <PrivacyPolicyModal
+        fullPage
+        onClose={() => {
+          if (typeof window !== 'undefined' && window.location.pathname !== '/') {
+            window.history.replaceState(null, '', '/');
+          }
+          setMode(subscriberSession ? 'streaming' : 'user-login');
+        }}
+      />
+    );
+  }
+
+  if (mode === 'terms') {
+    return (
+      <TermsOfUseModal
         fullPage
         onClose={() => {
           if (typeof window !== 'undefined' && window.location.pathname !== '/') {

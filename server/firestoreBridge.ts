@@ -63,6 +63,7 @@ function resolveFirebaseClientConfig(): FirebaseClientConfig {
     '';
   const firestoreDatabaseId =
     process.env.FIREBASE_DATABASE_ID?.trim() ||
+    process.env.VITE_FIREBASE_DATABASE_ID?.trim() ||
     fileCfg.firestoreDatabaseId?.trim() ||
     '(default)';
   const apiKey =

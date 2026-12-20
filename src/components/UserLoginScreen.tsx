@@ -90,10 +90,10 @@ export const UserLoginScreen: React.FC<UserLoginScreenProps> = ({
           <div className="md:w-[56%] relative overflow-hidden bg-[#040914]/55 min-h-[320px] md:min-h-[480px] flex flex-col items-center justify-center p-8 sm:p-10 text-center">
             <div className="relative z-10 flex flex-col items-center">
               <img
-                src="/assets/aistudio/logo_branco_d2e8f389.png"
+                src="/assets/aistudio/logo_branco_natal_be472674.png"
                 alt="LINKCERTO TV HD"
                 referrerPolicy="no-referrer"
-                className="w-full max-w-[320px] max-h-[240px] object-contain select-none drop-shadow-lg"
+                className="w-full max-w-[380px] sm:max-w-[420px] max-h-[290px] sm:max-h-[320px] object-contain select-none drop-shadow-lg"
               />
               <div className="mt-6 max-w-md flex flex-col items-center">
                 <h1

@@ -7,7 +7,9 @@ interface PrivacyPolicyModalProps {
 }
 
 export const PRIVACY_LAST_UPDATED = '14 de dezembro de 2026';
-export const PRIVACY_CONTACT_EMAIL = 'dyssportoficial@gmail.com';
+export const SUPPORT_WHATSAPP_URL = 'https://wa.me/5584996280261';
+export const SUPPORT_WHATSAPP_LABEL = '(84) 99628-0261';
+export const SUPPORT_EMAIL = 'dyssportoficial@gmail.com';
 
 export const PrivacyPolicyContent: React.FC = () => (
   <div className="space-y-6 text-sm text-slate-300 leading-relaxed">
@@ -91,14 +93,23 @@ export const PrivacyPolicyContent: React.FC = () => (
     </section>
 
     <section className="space-y-2">
-      <h3 className="font-display text-base font-bold text-white">7. Contato e Dúvidas sobre Privacidade</h3>
+      <h3 className="font-display text-base font-bold text-white">7. Suporte e Dúvidas sobre Privacidade</h3>
       <p>
-        Para exercer seus direitos previstos na LGPD ou tirar dúvidas sobre esta Política de Privacidade, entre em contato pelo e-mail:{' '}
+        Para suporte técnico, atendimento ao assinante ou solicitações previstas na LGPD, entre em contato pelo{' '}
         <a
-          href={`mailto:${PRIVACY_CONTACT_EMAIL}`}
+          href={SUPPORT_WHATSAPP_URL}
+          target="_blank"
+          rel="noopener noreferrer"
           className="font-semibold text-[#F97316] hover:underline"
         >
-          {PRIVACY_CONTACT_EMAIL}
+          WhatsApp {SUPPORT_WHATSAPP_LABEL}
+        </a>{' '}
+        ou pelo e-mail de contato do suporte:{' '}
+        <a
+          href={`mailto:${SUPPORT_EMAIL}`}
+          className="font-semibold text-[#F97316] hover:underline"
+        >
+          {SUPPORT_EMAIL}
         </a>
         .
       </p>

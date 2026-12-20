@@ -1,9 +1,10 @@
-import { AlertCircle, ArrowRight, Lock, Monitor, ShieldCheck, Smartphone, Tv, User } from 'lucide-react';
+import { AlertCircle, ArrowRight, Info, Lock, Monitor, ShieldCheck, Smartphone, Tv, User } from 'lucide-react';
 import React, { useState } from 'react';
 import christmasBackdrop from '../assets/images/christmas_streaming_backdrop_1796946483010.jpg';
 import { loginSubscriberWithFirestore } from '../lib/firestoreRepo';
 import type { PlaybackSessionPayload } from '../types';
 import { BrandMark } from './BrandMark';
+import { LearnMoreModal } from './LearnMoreModal';
 import { PrivacyPolicyModal } from './PrivacyPolicyModal';
 import { TermsOfUseModal } from './TermsOfUseModal';
 
@@ -30,6 +31,7 @@ export const UserLoginScreen: React.FC<UserLoginScreenProps> = ({
   const [errorMsg, setErrorMsg] = useState<string | null>(null);
   const [showPrivacyModal, setShowPrivacyModal] = useState(false);
   const [showTermsModal, setShowTermsModal] = useState(false);
+  const [showLearnMoreModal, setShowLearnMoreModal] = useState(false);
 
   const handleSubmit = async (e: React.FormEvent) => {
     e.preventDefault();
@@ -93,7 +95,7 @@ export const UserLoginScreen: React.FC<UserLoginScreenProps> = ({
                 referrerPolicy="no-referrer"
                 className="w-full max-w-[320px] max-h-[240px] object-contain select-none drop-shadow-lg"
               />
-              <div className="mt-6 max-w-md">
+              <div className="mt-6 max-w-md flex flex-col items-center">
                 <h1
                   className="font-display text-2xl sm:text-3xl font-extrabold text-white leading-[1.45] tracking-wide"
                 >
@@ -104,6 +106,14 @@ export const UserLoginScreen: React.FC<UserLoginScreenProps> = ({
                   <br />
                   <span>DO QUE INTERNET</span>
                 </h1>
+                <button
+                  type="button"
+                  onClick={() => setShowLearnMoreModal(true)}
+                  className="mt-5 inline-flex items-center gap-2 rounded-lg bg-[#0D1E3A]/90 border border-[#1E3B68] px-4 py-2 text-xs font-semibold text-slate-100 hover:border-[#F97316] transition-colors"
+                >
+                  <Info className="h-3.5 w-3.5 text-[#F97316]" />
+                  <span>Saiba mais</span>
+                </button>
               </div>
             </div>
           </div>
@@ -214,6 +224,30 @@ export const UserLoginScreen: React.FC<UserLoginScreenProps> = ({
         <span aria-hidden="true" className="text-slate-500">·</span>
         <button
           type="button"
+          onClick={() => setShowLearnMoreModal(true)}
+          className="font-medium text-slate-200 underline decoration-slate-500 underline-offset-4 hover:text-[#F97316] hover:decoration-[#F97316] transition-colors"
+        >
+          Saiba Mais
+        </button>
+        <span aria-hidden="true" className="text-slate-500">·</span>
+        <a
+          href="https://wa.me/5584996280261"
+          target="_blank"
+          rel="noopener noreferrer"
+          className="font-medium text-slate-200 underline decoration-slate-500 underline-offset-4 hover:text-[#F97316] hover:decoration-[#F97316] transition-colors"
+        >
+          Suporte WhatsApp: (84) 99628-0261
+        </a>
+        <span aria-hidden="true" className="text-slate-500">·</span>
+        <a
+          href="mailto:dyssportoficial@gmail.com"
+          className="font-medium text-slate-200 underline decoration-slate-500 underline-offset-4 hover:text-[#F97316] hover:decoration-[#F97316] transition-colors"
+        >
+          Contato: dyssportoficial@gmail.com
+        </a>
+        <span aria-hidden="true" className="text-slate-500">·</span>
+        <button
+          type="button"
           onClick={() => setShowTermsModal(true)}
           className="font-medium text-slate-200 underline decoration-slate-500 underline-offset-4 hover:text-[#F97316] hover:decoration-[#F97316] transition-colors"
         >
@@ -229,6 +263,7 @@ export const UserLoginScreen: React.FC<UserLoginScreenProps> = ({
         </button>
       </footer>
 
+      {showLearnMoreModal && <LearnMoreModal onClose={() => setShowLearnMoreModal(false)} />}
       {showPrivacyModal && <PrivacyPolicyModal onClose={() => setShowPrivacyModal(false)} />}
       {showTermsModal && <TermsOfUseModal onClose={() => setShowTermsModal(false)} />}
     </div>

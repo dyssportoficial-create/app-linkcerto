@@ -7,7 +7,9 @@ interface TermsOfUseModalProps {
 }
 
 export const TERMS_LAST_UPDATED = '14 de dezembro de 2026';
-export const TERMS_CONTACT_EMAIL = 'dyssportoficial@gmail.com';
+export const SUPPORT_WHATSAPP_URL = 'https://wa.me/5584996280261';
+export const SUPPORT_WHATSAPP_LABEL = '(84) 99628-0261';
+export const SUPPORT_EMAIL = 'dyssportoficial@gmail.com';
 
 export const TermsOfUseContent: React.FC = () => (
   <div className="space-y-6 text-sm text-slate-300 leading-relaxed">
@@ -75,17 +77,26 @@ export const TermsOfUseContent: React.FC = () => (
     </section>
 
     <section className="space-y-2">
-      <h3 className="font-display text-base font-bold text-white">6. Modificações, Legislação e Contato</h3>
+      <h3 className="font-display text-base font-bold text-white">6. Modificações, Legislação e Suporte</h3>
       <p>
         Estes Termos de Uso podem ser atualizados periodicamente para refletir melhorias técnicas ou adequações legais, passando a valer a partir de sua publicação no aplicativo. Estes Termos são regidos pelas leis da República Federativa do Brasil.
       </p>
       <p>
-        Dúvidas ou solicitações podem ser enviadas para:{' '}
+        Suporte ao usuário e dúvidas pelo{' '}
         <a
-          href={`mailto:${TERMS_CONTACT_EMAIL}`}
+          href={SUPPORT_WHATSAPP_URL}
+          target="_blank"
+          rel="noopener noreferrer"
           className="font-semibold text-[#F97316] hover:underline"
         >
-          {TERMS_CONTACT_EMAIL}
+          WhatsApp {SUPPORT_WHATSAPP_LABEL}
+        </a>{' '}
+        ou pelo e-mail de contato do suporte:{' '}
+        <a
+          href={`mailto:${SUPPORT_EMAIL}`}
+          className="font-semibold text-[#F97316] hover:underline"
+        >
+          {SUPPORT_EMAIL}
         </a>
         .
       </p>

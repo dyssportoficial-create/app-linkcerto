@@ -9,6 +9,8 @@ import {
   Info,
   Lock,
   LogOut,
+  Mail,
+  MessageCircle,
   MonitorSmartphone,
   Play,
   Radio,
@@ -39,6 +41,7 @@ import type {
 } from '../types';
 import { BrandMark } from './BrandMark';
 import { HlsPlayerModal, type PlayerMediaItem } from './HlsPlayerModal';
+import { LearnMoreModal } from './LearnMoreModal';
 import { MediaCard } from './MediaCard';
 import { MovieDetailModal } from './MovieDetailModal';
 import { PrivacyPolicyModal } from './PrivacyPolicyModal';
@@ -91,6 +94,7 @@ export const StreamingApp: React.FC<StreamingAppProps> = ({
   const [unlockingChannel, setUnlockingChannel] = useState(false);
   const [showPrivacyModal, setShowPrivacyModal] = useState(false);
   const [showTermsModal, setShowTermsModal] = useState(false);
+  const [showLearnMoreModal, setShowLearnMoreModal] = useState(false);
 
   const mainViewportRef = useRef<HTMLDivElement>(null);
   const playerMediaRef = useRef<PlayerMediaItem | null>(null);
@@ -1153,13 +1157,51 @@ export const StreamingApp: React.FC<StreamingAppProps> = ({
                       <FileText className="h-4 w-4" />
                     </div>
                     <div>
-                      <p className="text-sm font-semibold text-white">Termos de Uso e Privacidade</p>
+                      <p className="text-sm font-semibold text-white">Suporte, Termos e Privacidade</p>
                       <p className="text-xs text-slate-400">
-                        Consulte as condições de uso e como seus dados são protegidos pela LGPD.
+                        WhatsApp:{' '}
+                        <a
+                          href="https://wa.me/5584996280261"
+                          target="_blank"
+                          rel="noopener noreferrer"
+                          className="text-[#F97316] hover:underline font-medium"
+                        >
+                          (84) 99628-0261
+                        </a>
+                        {' · '}E-mail:{' '}
+                        <a
+                          href="mailto:dyssportoficial@gmail.com"
+                          className="text-[#F97316] hover:underline font-medium"
+                        >
+                          dyssportoficial@gmail.com
+                        </a>
                       </p>
                     </div>
                   </div>
                   <div className="flex flex-wrap items-center gap-2 shrink-0">
+                    <a
+                      href="https://wa.me/5584996280261"
+                      target="_blank"
+                      rel="noopener noreferrer"
+                      className="inline-flex items-center gap-1.5 rounded-lg bg-[#F97316] px-4 py-2 text-xs font-semibold text-white hover:bg-[#EA580C] transition-colors"
+                    >
+                      <MessageCircle className="h-3.5 w-3.5" />
+                      <span>Suporte WhatsApp</span>
+                    </a>
+                    <a
+                      href="mailto:dyssportoficial@gmail.com"
+                      className="inline-flex items-center gap-1.5 rounded-lg bg-[#13294B] border border-[#23457A] px-4 py-2 text-xs font-semibold text-white hover:border-[#F97316] transition-colors"
+                    >
+                      <Mail className="h-3.5 w-3.5 text-[#F97316]" />
+                      <span>E-mail de Suporte</span>
+                    </a>
+                    <button
+                      type="button"
+                      onClick={() => setShowLearnMoreModal(true)}
+                      className="rounded-lg bg-[#13294B] border border-[#23457A] px-4 py-2 text-xs font-semibold text-white hover:border-[#F97316] transition-colors"
+                    >
+                      Saiba Mais
+                    </button>
                     <button
                       type="button"
                       onClick={() => setShowTermsModal(true)}
@@ -1359,6 +1401,7 @@ export const StreamingApp: React.FC<StreamingAppProps> = ({
         </div>
       )}
 
+      {showLearnMoreModal && <LearnMoreModal onClose={() => setShowLearnMoreModal(false)} />}
       {showPrivacyModal && <PrivacyPolicyModal onClose={() => setShowPrivacyModal(false)} />}
       {showTermsModal && <TermsOfUseModal onClose={() => setShowTermsModal(false)} />}
     </div>

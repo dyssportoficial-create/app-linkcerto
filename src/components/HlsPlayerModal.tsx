@@ -122,6 +122,7 @@ export const HlsPlayerModal: React.FC<HlsPlayerModalProps> = ({
 
   useEffect(() => {
     proxyFallbackTriedRef.current = false;
+    setUseVlcProxy(true);
   }, [media.streamUrl, media.itemId, media.itemType]);
 
   // Initialize HLS.js or native HLS playback (with VLC/3.0.0-git LibVLC/3.0.0-git proxy support)
@@ -156,6 +157,8 @@ export const HlsPlayerModal: React.FC<HlsPlayerModalProps> = ({
     const isProgressiveFile = /\.(mp4|m4v|webm|mov)(\?|$)/i.test(media.streamUrl);
     const shouldUseHlsJs =
       Hls.isSupported() && (media.streamUrl.toLowerCase().includes('.m3u8') || !isProgressiveFile);
+
+    let removeLoadedMetadataListener: (() => void) | null = null;
 
     if (shouldUseHlsJs) {
       const hls = new Hls({
@@ -208,12 +211,18 @@ export const HlsPlayerModal: React.FC<HlsPlayerModalProps> = ({
     } else if (video.canPlayType('application/vnd.apple.mpegurl') || isProgressiveFile) {
       video.src = effectiveStreamUrl;
       video.addEventListener('loadedmetadata', startPlayback, { once: true });
+      removeLoadedMetadataListener = () => {
+        video.removeEventListener('loadedmetadata', startPlayback);
+      };
     } else {
       setErrorMsg('Este navegador não suporta reprodução HLS M3U8.');
       setBuffering(false);
     }
 
     return () => {
+      if (removeLoadedMetadataListener) {
+        removeLoadedMetadataListener();
+      }
       persistCurrentProgress(false);
       if (hlsRef.current) {
         hlsRef.current.destroy();
@@ -397,7 +406,10 @@ export const HlsPlayerModal: React.FC<HlsPlayerModalProps> = ({
             <div className="flex flex-wrap items-center justify-center gap-3">
               <button
                 type="button"
-                onClick={() => setRetrySeed((s) => s + 1)}
+                onClick={() => {
+                  proxyFallbackTriedRef.current = false;
+                  setRetrySeed((s) => s + 1);
+                }}
                 className="flex items-center gap-2 rounded-lg bg-[#F97316] px-4 py-2.5 text-sm font-semibold text-white hover:bg-[#EA580C] transition-colors"
               >
                 <RefreshCw className="h-4 w-4" />

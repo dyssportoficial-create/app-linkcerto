@@ -735,25 +735,40 @@ export async function tvSaveWatchHistory(
 ) {
   if (!isValidId(item.item_id)) return;
   const docId = `${item.item_type}_${item.item_id}`.slice(0, 128);
-  await fsCommitWrite(
-    `users/${subscriberId}/watch_history/${docId}`,
-    {
-      userId: subscriberId,
-      itemType: item.item_type,
-      itemId: item.item_id,
-      title: (item.title || '').slice(0, 160),
-      subtitle: (item.subtitle || '').slice(0, 200),
-      posterUrl: (item.poster_url || '').slice(0, 1000),
-      streamUrl: (item.stream_url || '').slice(0, 1000),
-      seriesId: (item.series_id || '').slice(0, 128),
-      seasonId: (item.season_id || '').slice(0, 128),
-      episodeNumber: Math.max(0, Math.min(5000, Math.round(item.episode_number || 0))),
-      progressSeconds: Math.max(0, Math.min(86400, Math.round(item.progress_seconds || 0))),
-      durationSeconds: Math.max(0, Math.min(86400, Math.round(item.duration_seconds || 0))),
-      completed: Boolean(item.completed),
-    },
-    ['updatedAt']
-  );
+  const docPath = `users/${subscriberId}/watch_history/${docId}`;
+  const updatableFields = {
+    title: (item.title || '').slice(0, 160),
+    subtitle: (item.subtitle || '').slice(0, 200),
+    posterUrl: (item.poster_url || '').slice(0, 1000),
+    streamUrl: (item.stream_url || '').slice(0, 1000),
+    seriesId: (item.series_id || '').slice(0, 128),
+    seasonId: (item.season_id || '').slice(0, 128),
+    episodeNumber: Math.max(0, Math.min(5000, Math.round(item.episode_number || 0))),
+    progressSeconds: Math.max(0, Math.min(86400, Math.round(item.progress_seconds || 0))),
+    durationSeconds: Math.max(0, Math.min(86400, Math.round(item.duration_seconds || 0))),
+    completed: Boolean(item.completed),
+  };
+
+  const existing = await fsGetDoc(docPath);
+  if (existing) {
+    await fsCommitWrite(
+      docPath,
+      updatableFields,
+      ['updatedAt'],
+      Object.keys(updatableFields)
+    );
+  } else {
+    await fsCommitWrite(
+      docPath,
+      {
+        userId: subscriberId,
+        itemType: item.item_type,
+        itemId: item.item_id,
+        ...updatableFields,
+      },
+      ['updatedAt']
+    );
+  }
 }
 
 export async function tvGenerateM3uPlaylist(

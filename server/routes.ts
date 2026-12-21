@@ -248,10 +248,31 @@ export function createApiRouter(): express.Router {
       const response = await fetch(check.sanitized, {
         method: 'GET',
         signal: controller.signal,
-        headers: { 'User-Agent': 'VLC/3.0.0-git LibVLC/3.0.0-git' },
+        headers: { 'User-Agent': 'VLC/3.0.0-git LibVLC/3.0.0-git', Range: 'bytes=0-4095' },
+        redirect: 'follow',
       });
-      const text = await response.text();
-      const isHlsManifest = text.includes('#EXTM3U');
+      const finalCheck = validateMediaUrl(response.url || check.sanitized, { allowEmpty: false });
+      if (!finalCheck.valid) {
+        res.json({ ok: false, error: 'Redirecionamento bloqueado por segurança.' });
+        return;
+      }
+
+      let sample = '';
+      if (response.body) {
+        const reader = response.body.getReader();
+        const chunks: Uint8Array[] = [];
+        let total = 0;
+        while (total < 4096) {
+          const { done, value } = await reader.read();
+          if (done || !value) break;
+          chunks.push(value);
+          total += value.byteLength;
+        }
+        await reader.cancel().catch(() => {});
+        sample = Buffer.concat(chunks).subarray(0, 4096).toString('utf8');
+      }
+
+      const isHlsManifest = sample.includes('#EXTM3U');
       res.json({
         ok: response.ok,
         status: response.status,
@@ -552,6 +573,11 @@ export function createApiRouter(): express.Router {
         res.status(upstream.status);
         res.setHeader('Content-Type', 'application/vnd.apple.mpegurl; charset=utf-8');
         res.send(rewritten);
+        return;
+      }
+
+      if (upstream.status === 204 || upstream.status === 304) {
+        res.status(upstream.status).end();
         return;
       }
 

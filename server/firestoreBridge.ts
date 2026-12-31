@@ -136,10 +136,14 @@ function toFsValue(val: unknown): FsValue {
   return { stringValue: String(val) };
 }
 
-async function fsGetDoc(docPath: string): Promise<{ id: string; data: Record<string, unknown> } | null> {
+async function fsGetDoc(
+  docPath: string,
+  options?: { treatPermissionDeniedAsNull?: boolean }
+): Promise<{ id: string; data: Record<string, unknown> } | null> {
   const { baseUrl, apiKey } = getDocsBaseUrl();
   const res = await fetch(`${baseUrl}/${docPath}?key=${encodeURIComponent(apiKey)}`);
   if (res.status === 404) return null;
+  if (res.status === 403 && options?.treatPermissionDeniedAsNull) return null;
   if (!res.ok) {
     const txt = await res.text();
     throw new Error(`Firestore GET ${docPath} failed (${res.status}): ${txt}`);
@@ -290,7 +294,9 @@ async function authenticateSubscriberCredentials(rawUsername: string, password: 
     throw new TvApiError(400, 'Informe usuário e senha válidos.');
   }
 
-  const claimDoc = await fsGetDoc(`access_claims/${username}`);
+  const claimDoc = await fsGetDoc(`access_claims/${username}`, {
+    treatPermissionDeniedAsNull: true,
+  });
   if (!claimDoc) {
     throw new TvApiError(401, 'Usuário ou senha inválidos.');
   }
@@ -313,7 +319,9 @@ async function authenticateSubscriberCredentials(rawUsername: string, password: 
     throw new TvApiError(404, 'Assinatura não encontrada.');
   }
 
-  const subDoc = await fsGetDoc(`subscribers/${subscriberId}`);
+  const subDoc = await fsGetDoc(`subscribers/${subscriberId}`, {
+    treatPermissionDeniedAsNull: true,
+  });
   if (!subDoc) {
     throw new TvApiError(404, 'Assinatura não encontrada.');
   }
@@ -451,8 +459,8 @@ export async function validateTvBearerSession(authHeader?: string) {
   }
 
   const [subDoc, sessDoc] = await Promise.all([
-    fsGetDoc(`subscribers/${payload.sid}`),
-    fsGetDoc(`users/${payload.sid}/sessions/${payload.sess}`),
+    fsGetDoc(`subscribers/${payload.sid}`, { treatPermissionDeniedAsNull: true }),
+    fsGetDoc(`users/${payload.sid}/sessions/${payload.sess}`, { treatPermissionDeniedAsNull: true }),
   ]);
 
   const nowIso = new Date().toISOString();
@@ -656,7 +664,9 @@ export async function tvAuthorizePlayback(
 
   if (params.item_type === 'channel') {
     if (!isValidId(params.item_id)) throw new TvApiError(400, 'Canal inválido.');
-    const doc = await fsGetDoc(`channels/${params.item_id}`);
+    const doc = await fsGetDoc(`channels/${params.item_id}`, {
+      treatPermissionDeniedAsNull: true,
+    });
     if (!doc || String(doc.data.status || '') !== 'active') {
       throw new TvApiError(404, 'Canal indisponível.');
     }
@@ -673,7 +683,9 @@ export async function tvAuthorizePlayback(
     title = String(doc.data.name || '');
   } else if (params.item_type === 'movie') {
     if (!isValidId(params.item_id)) throw new TvApiError(400, 'Filme inválido.');
-    const doc = await fsGetDoc(`movies/${params.item_id}`);
+    const doc = await fsGetDoc(`movies/${params.item_id}`, {
+      treatPermissionDeniedAsNull: true,
+    });
     if (!doc || String(doc.data.status || '') !== 'active') {
       throw new TvApiError(404, 'Filme indisponível.');
     }
@@ -683,7 +695,10 @@ export async function tvAuthorizePlayback(
     if (!params.series_id || !params.season_id || !isValidId(params.series_id) || !isValidId(params.season_id) || !isValidId(params.item_id)) {
       throw new TvApiError(400, 'Episódio inválido.');
     }
-    const doc = await fsGetDoc(`series/${params.series_id}/seasons/${params.season_id}/episodes/${params.item_id}`);
+    const doc = await fsGetDoc(
+      `series/${params.series_id}/seasons/${params.season_id}/episodes/${params.item_id}`,
+      { treatPermissionDeniedAsNull: true }
+    );
     if (!doc || String(doc.data.status || '') !== 'active') {
       throw new TvApiError(404, 'Episódio indisponível.');
     }

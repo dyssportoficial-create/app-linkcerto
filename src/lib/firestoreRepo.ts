@@ -59,6 +59,16 @@ function toIsoString(val: unknown): string {
   return new Date().toISOString();
 }
 
+function isFirestorePermissionDenied(err: unknown): boolean {
+  if (!err || typeof err !== 'object') return false;
+  const code = 'code' in err ? String((err as { code?: unknown }).code || '') : '';
+  const message = 'message' in err ? String((err as { message?: unknown }).message || '') : '';
+  return (
+    code === 'permission-denied' ||
+    /permission[- ]denied|missing or insufficient permissions/i.test(message)
+  );
+}
+
 export function normalizeSubscriberUsername(raw: string): string {
   return raw
     .trim()
@@ -526,7 +536,11 @@ export async function loginSubscriberWithFirestore(
       claimData = claimSnap.data();
     }
   } catch (err) {
-    handleFirestoreError(err, OperationType.GET, `access_claims/${username}`);
+    if (isFirestorePermissionDenied(err)) {
+      claimData = null;
+    } else {
+      handleFirestoreError(err, OperationType.GET, `access_claims/${username}`);
+    }
   }
 
   if (!claimData) {
@@ -561,6 +575,9 @@ export async function loginSubscriberWithFirestore(
     subUser = mapSubscriberDoc(subSnap.id, subSnap.data());
   } catch (err) {
     if (err instanceof Error && err.message === 'Assinatura não encontrada.') throw err;
+    if (isFirestorePermissionDenied(err)) {
+      throw new Error('Assinatura não encontrada.');
+    }
     handleFirestoreError(err, OperationType.GET, `subscribers/${subscriberId}`);
   }
 
@@ -680,11 +697,20 @@ export async function fetchSubscriberCatalog(subscriberId: string): Promise<{
 }> {
   if (!subscriberId) throw new Error('Sessão expirada.');
 
-  const subSnap = await getDoc(doc(db, 'subscribers', subscriberId));
-  if (!subSnap.exists()) {
-    throw new Error('Sessão expirada.');
+  let subData: Record<string, unknown>;
+  try {
+    const subSnap = await getDoc(doc(db, 'subscribers', subscriberId));
+    if (!subSnap.exists()) {
+      throw new Error('Sessão expirada.');
+    }
+    subData = subSnap.data();
+  } catch (err) {
+    if (err instanceof Error && err.message === 'Sessão expirada.') throw err;
+    if (isFirestorePermissionDenied(err)) {
+      throw new Error('Sessão expirada.');
+    }
+    handleFirestoreError(err, OperationType.GET, `subscribers/${subscriberId}`);
   }
-  const subData = subSnap.data();
   const nowIso = new Date().toISOString();
   if (String(subData.status || '') !== 'active' || String(subData.expiresAt || '') <= nowIso) {
     throw new Error('Sessão expirada.');
@@ -885,6 +911,9 @@ export async function authorizeFirestorePlayback(
     if (err instanceof Error && (err.message === 'ASSINATURA_INVALIDA' || err.message === 'SESSAO_REVOGADA')) {
       throw new Error('Sua sessão foi encerrada pelo administrador.');
     }
+    if (isFirestorePermissionDenied(err)) {
+      throw new Error('Sua sessão foi encerrada pelo administrador.');
+    }
     handleFirestoreError(err, OperationType.GET, `subscribers/${subscriberId}`);
   }
 
@@ -893,11 +922,18 @@ export async function authorizeFirestorePlayback(
   let streamUrl = '';
 
   if (itemType === 'channel') {
-    const snap = await getDoc(doc(db, 'channels', itemId));
-    if (!snap.exists() || snap.data().status !== 'active') {
+    let d: Record<string, unknown> | null = null;
+    try {
+      const snap = await getDoc(doc(db, 'channels', itemId));
+      if (snap.exists() && snap.data().status === 'active') d = snap.data();
+    } catch (err) {
+      if (!isFirestorePermissionDenied(err)) {
+        handleFirestoreError(err, OperationType.GET, `channels/${itemId}`);
+      }
+    }
+    if (!d) {
       throw new Error('Canal indisponível ou desativado.');
     }
-    const d = snap.data();
     const channelHash = String(d.passwordHash || '');
     if (channelHash) {
       if (!channelPassword) {
@@ -912,22 +948,40 @@ export async function authorizeFirestorePlayback(
     subtitle = d.isAdult ? 'Ao vivo · +18' : 'Ao vivo';
     streamUrl = String(d.streamUrl || '');
   } else if (itemType === 'movie') {
-    const snap = await getDoc(doc(db, 'movies', itemId));
-    if (!snap.exists() || snap.data().status !== 'active') {
+    let d: Record<string, unknown> | null = null;
+    try {
+      const snap = await getDoc(doc(db, 'movies', itemId));
+      if (snap.exists() && snap.data().status === 'active') d = snap.data();
+    } catch (err) {
+      if (!isFirestorePermissionDenied(err)) {
+        handleFirestoreError(err, OperationType.GET, `movies/${itemId}`);
+      }
+    }
+    if (!d) {
       throw new Error('Filme indisponível ou desativado.');
     }
-    const d = snap.data();
     title = String(d.title || '');
     subtitle = `${d.genre} · ${d.releaseYear}`;
     streamUrl = String(d.streamUrl || '');
   } else if (itemType === 'episode' && seriesContext) {
-    const snap = await getDoc(
-      doc(db, 'series', seriesContext.seriesId, 'seasons', seriesContext.seasonId, 'episodes', itemId)
-    );
-    if (!snap.exists() || snap.data().status !== 'active') {
+    let d: Record<string, unknown> | null = null;
+    try {
+      const snap = await getDoc(
+        doc(db, 'series', seriesContext.seriesId, 'seasons', seriesContext.seasonId, 'episodes', itemId)
+      );
+      if (snap.exists() && snap.data().status === 'active') d = snap.data();
+    } catch (err) {
+      if (!isFirestorePermissionDenied(err)) {
+        handleFirestoreError(
+          err,
+          OperationType.GET,
+          `series/${seriesContext.seriesId}/seasons/${seriesContext.seasonId}/episodes/${itemId}`
+        );
+      }
+    }
+    if (!d) {
       throw new Error('Episódio indisponível ou desativado.');
     }
-    const d = snap.data();
     title = seriesContext.seriesTitle;
     subtitle = `Ep. ${d.episodeNumber} — ${d.title}`;
     streamUrl = String(d.streamUrl || '');

@@ -1,6 +1,5 @@
 import { AlertCircle, ArrowRight, Info, Lock, Monitor, ShieldCheck, Smartphone, Tv, User } from 'lucide-react';
 import React, { useState } from 'react';
-import christmasBackdrop from '../assets/images/christmas_streaming_backdrop_1796946483010.jpg';
 import { loginSubscriberWithFirestore } from '../lib/firestoreRepo';
 import type { PlaybackSessionPayload } from '../types';
 import { BrandMark } from './BrandMark';
@@ -57,9 +56,9 @@ export const UserLoginScreen: React.FC<UserLoginScreenProps> = ({
 
   return (
     <div className="min-h-screen relative overflow-hidden bg-[#060D1A] text-slate-100 flex flex-col justify-between">
-      {/* Background Natalino */}
+      {/* Background Banner Carnaval */}
       <img
-        src={christmasBackdrop}
+        src="/assets/aistudio/90CPiMKU5KJDz720261226120524_cdae9899.jpg"
         alt=""
         aria-hidden="true"
         referrerPolicy="no-referrer"
@@ -67,7 +66,7 @@ export const UserLoginScreen: React.FC<UserLoginScreenProps> = ({
       />
       <div
         aria-hidden="true"
-        className="pointer-events-none absolute inset-0 bg-gradient-to-b from-[#060D1A]/45 via-[#060D1A]/30 to-[#060D1A]/60"
+        className="pointer-events-none absolute inset-0 bg-gradient-to-b from-[#060D1A]/35 via-[#060D1A]/20 to-[#060D1A]/45"
       />
 
       {/* Top Bar */}

@@ -1,14 +1,27 @@
 import { AlertCircle } from 'lucide-react';
-import { useState } from 'react';
+import { lazy, Suspense, useState } from 'react';
 import { AdminLoginScreen } from './components/AdminLoginScreen';
-import { AdminPanel } from './components/AdminPanel';
 import { LearnMoreModal } from './components/LearnMoreModal';
 import { PrivacyPolicyModal } from './components/PrivacyPolicyModal';
-import { StreamingApp } from './components/StreamingApp';
 import { TermsOfUseModal } from './components/TermsOfUseModal';
 import { UserLoginScreen } from './components/UserLoginScreen';
 import { logoutSubscriberSession } from './lib/firestoreRepo';
 import type { PlaybackSessionPayload } from './types';
+
+const StreamingApp = lazy(() =>
+  import('./components/StreamingApp').then((m) => ({ default: m.StreamingApp }))
+);
+const AdminPanel = lazy(() =>
+  import('./components/AdminPanel').then((m) => ({ default: m.AdminPanel }))
+);
+
+function ScreenFallback() {
+  return (
+    <div className="min-h-screen bg-[#060D1A] text-slate-200 flex items-center justify-center p-6 text-sm">
+      Carregando...
+    </div>
+  );
+}
 
 type AppMode = 'user-login' | 'streaming' | 'admin-login' | 'admin-panel' | 'privacy' | 'terms' | 'learn-more';
 
@@ -92,25 +105,29 @@ export default function App() {
 
   if (mode === 'streaming' && subscriberSession) {
     return (
-      <StreamingApp
-        session={subscriberSession}
-        onSessionExpired={(reason) => {
-          setSubscriberSession(null);
-          setSessionBanner(reason);
-          setMode('user-login');
-        }}
-        onLogout={handleUserLogout}
-      />
+      <Suspense fallback={<ScreenFallback />}>
+        <StreamingApp
+          session={subscriberSession}
+          onSessionExpired={(reason) => {
+            setSubscriberSession(null);
+            setSessionBanner(reason);
+            setMode('user-login');
+          }}
+          onLogout={handleUserLogout}
+        />
+      </Suspense>
     );
   }
 
   if (mode === 'admin-panel' && adminSession) {
     return (
-      <AdminPanel
-        adminUsername={adminSession.adminUsername}
-        onLogout={handleAdminLogout}
-        onGoToTvApp={() => setMode(subscriberSession ? 'streaming' : 'user-login')}
-      />
+      <Suspense fallback={<ScreenFallback />}>
+        <AdminPanel
+          adminUsername={adminSession.adminUsername}
+          onLogout={handleAdminLogout}
+          onGoToTvApp={() => setMode(subscriberSession ? 'streaming' : 'user-login')}
+        />
+      </Suspense>
     );
   }
 

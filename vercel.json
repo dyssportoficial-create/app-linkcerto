@@ -5,44 +5,15 @@
   "buildCommand": "npm run build",
   "outputDirectory": "dist",
   "functions": {
-    "api/admin/roku-bundle.ts": {
-      "includeFiles": "{roku-app/**,firebase-applet-config.json}"
-    },
-    "api/admin/android-bundle.ts": {
-      "includeFiles": "{android-app/**,MANUAL_INSTALACAO.md,MANUAL_ADMIN.md,firebase-applet-config.json}"
-    },
-    "api/stream/proxy.ts": {
-      "maxDuration": 30
-    },
-    "api/auth/*.ts": {
-      "includeFiles": "firebase-applet-config.json"
-    },
-    "api/app/*.ts": {
-      "includeFiles": "firebase-applet-config.json"
-    },
-    "api/playback/*.ts": {
-      "includeFiles": "firebase-applet-config.json"
-    },
-    "api/tv/*.ts": {
-      "includeFiles": "firebase-applet-config.json"
-    },
-    "api/admin/auth/*.ts": {
-      "includeFiles": "firebase-applet-config.json"
-    },
-    "api/admin/channels/*.ts": {
-      "includeFiles": "firebase-applet-config.json"
-    },
-    "api/crypto/*.ts": {
-      "includeFiles": "firebase-applet-config.json"
-    },
-    "api/health.ts": {
-      "includeFiles": "firebase-applet-config.json"
+    "api/index.ts": {
+      "maxDuration": 30,
+      "includeFiles": "{roku-app/**,android-app/**,MANUAL_INSTALACAO.md,MANUAL_ADMIN.md,firebase-applet-config.json}"
     }
   },
   "rewrites": [
     {
-      "source": "/api/tv/playlist.m3u",
-      "destination": "/api/tv/m3u"
+      "source": "/api/((?!index$).*)",
+      "destination": "/api/index?__vercel_path=$1"
     },
     {
       "source": "/((?!api/).*)",
